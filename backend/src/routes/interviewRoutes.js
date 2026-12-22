@@ -1,0 +1,16 @@
+import { Router } from "express";
+import { requireAuth, requireRole } from "../middleware/auth.js";
+import { validateBody } from "../middleware/validate.js";
+import { suggestSkills,listInterviews,submitScorecard,scorecardSchema,feedbackSummary } from "../controllers/interviewController.js";
+import { generateCandidateQuestions,approveCandidateQuestions } from "../controllers/candidateQuestionController.js";
+import { publishInterviewRubric,interviewRubricSchema } from "../controllers/interviewRubricController.js";
+import { candidateQuestionsSchema } from "../services/candidateInterviewQuestions.js";
+export const interviewRoutes=Router();
+interviewRoutes.use(requireAuth);
+interviewRoutes.post("/jobs/:jobId/skills",requireRole("hr"),suggestSkills);
+interviewRoutes.get("/",requireRole("interviewer","hiring_manager"),listInterviews);
+interviewRoutes.put("/jobs/:jobId/rubric",requireRole("interviewer"),validateBody(interviewRubricSchema),publishInterviewRubric);
+interviewRoutes.post("/:id/questions/generate",requireRole("interviewer"),generateCandidateQuestions);
+interviewRoutes.put("/:id/questions",requireRole("interviewer"),validateBody(candidateQuestionsSchema),approveCandidateQuestions);
+interviewRoutes.post("/:id/scorecard",requireRole("interviewer"),validateBody(scorecardSchema),submitScorecard);
+interviewRoutes.post("/:id/summary",requireRole("hiring_manager"),feedbackSummary);

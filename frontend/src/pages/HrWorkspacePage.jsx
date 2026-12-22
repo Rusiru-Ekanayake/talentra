@@ -1,0 +1,688 @@
+import React, { useState } from "react";
+import { api } from "../services/api";
+import { toScreeningResult } from "./hr/hrHelpers";
+import DashboardTab from "./hr/DashboardTab";
+import CandidateProfileView from "./hr/CandidateProfileView";
+import CandidatesTab from "./hr/CandidatesTab";
+import RubricBuilderTab from "./hr/RubricBuilderTab";
+import ScreeningTab from "./hr/ScreeningTab";
+import ManageJobsTab from "./hr/ManageJobsTab";
+import PipelineTab from "./hr/PipelineTab";
+
+
+export default function HrWorkspacePage({
+  currentUser,
+  activeTab,
+  setActiveTab,
+  rubrics = {},
+  setRubrics = () => {},
+  jobs = [],
+  setJobs = () => {},
+  applications = [],
+  setApplications = () => {},
+}) {
+  const safeJobs = Array.isArray(jobs) ? jobs : [];
+  const safeApplications = Array.isArray(applications) ? applications : [];
+
+  const jobOptions =
+    safeJobs.length > 0
+      ? safeJobs.map((j) => ({ id: j.id, title: j.title, department: j.department }))
+      : Object.entries(rubrics).map(([id, r]) => ({
+          id,
+          title: r.jobTitle,
+          department: r.department || "General",
+        }));
+
+  const [selectedJobId, setSelectedJobId] = useState(
+    jobOptions[0]?.id || "software-engineer"
+  );
+  const [newCriterionName, setNewCriterionName] = useState("");
+  const [newCriterionPoints, setNewCriterionPoints] = useState(10);
+  const [rubricPublishedNotice, setRubricPublishedNotice] = useState("");
+  const [selectedApplicantId, setSelectedApplicantId] = useState("");
+  const [aiSummaryResult, setAiSummaryResult] = useState(null);
+  const [batchAiResults, setBatchAiResults] = useState([]);
+  const [isScanningAi, setIsScanningAi] = useState(false);
+  const [rbacNotice, setRbacNotice] = useState("");
+
+  // Candidate Profile Drawer/View State
+  const [viewingCandidateId, setViewingCandidateId] = useState(null);
+  const [profileSubTab, setProfileSubTab] = useState("summary"); // "summary" | "breakdown" | "journey"
+  const [showAnonymisedCvModal, setShowAnonymisedCvModal] = useState(false);
+  const [highlightedEvidence, setHighlightedEvidence] = useState("");
+  const [candidateSearchQuery, setCandidateSearchQuery] = useState("");
+  const [candidateStatusFilter, setCandidateStatusFilter] = useState("all");
+  const [hrNoteDraft, setHrNoteDraft] = useState("");
+
+  // Inline edit state for any criterion in the rubric
+  const [editingCriterionId, setEditingCriterionId] = useState(null);
+  const [editCriterionName, setEditCriterionName] = useState("");
+  const [editCriterionPoints, setEditCriterionPoints] = useState(10);
+
+  // HR Job Management State
+  const [newJobTitle, setNewJobTitle] = useState("");
+  const [newJobDepartment, setNewJobDepartment] = useState("Technology");
+  const [newJobLocation, setNewJobLocation] = useState("Colombo, Sri Lanka");
+  const [newJobType, setNewJobType] = useState("Full-time");
+  const [newJobDescription, setNewJobDescription] = useState("");
+
+  const [editingJobId, setEditingJobId] = useState(null);
+  const [editJobDraft, setEditJobDraft] = useState({
+    title: "",
+    department: "",
+    location: "",
+    type: "Full-time",
+    description: "",
+  });
+
+  // =========================================================================
+  // LIVE DASHBOARD METRICS
+  // =========================================================================
+  const totalVacanciesCount = safeJobs.length;
+  const totalApplicantsCount = safeApplications.length;
+  const shortlistedCount = safeApplications.filter(
+    (app) => ["shortlisted","interview","decision_pending"].includes(app.status)
+  ).length;
+  const currentMonthPrefix = new Date().toISOString().slice(0, 7);
+  const hiredThisMonthCount = safeApplications.filter(
+    (app) => app.status === "hired" && app.appliedDate?.startsWith(currentMonthPrefix)
+  ).length;
+
+  // Swap one application in the list for the fresh copy the backend sent back
+  const replaceApplication = (updated) =>
+    setApplications((prevApps) => prevApps.map((app) => (app.id === updated.id ? updated : app)));
+
+  // =========================================================================
+  // ROLE-PROTECTED CANDIDATE STATUS ACTIONS (SHORTLIST, REJECT, MOVE TO INTERVIEW)
+  // The backend re-checks the role and the allowed stage move, records the decision
+  // in the audit log and sends the candidate an approved notification.
+  // =========================================================================
+  const handleUpdateApplicationStatus = async (applicationId, newStatus) => {
+    if (currentUser?.role !== "hr") {
+      setRbacNotice("Access denied: Only HR can update candidate status.");
+      return;
+    }
+    try {
+      replaceApplication(await api.updateStatus(applicationId, newStatus));
+      setRbacNotice(newStatus === "interview" ? "Candidate shortlisted and sent to the interviewer." : "");
+    } catch (err) {
+      setRbacNotice(err.message); // e.g. 'Cannot move a candidate from "applied" to "hired"'
+    }
+  };
+
+  // Private HR note, saved in PostgreSQL (hr_notes table)
+  const handleSaveHrNote = async (applicationId) => {
+    if (!hrNoteDraft.trim()) return;
+    try {
+      replaceApplication(await api.addNote(applicationId, hrNoteDraft.trim()));
+      setHrNoteDraft("");
+    } catch (err) {
+      setRbacNotice(err.message);
+    }
+  };
+
+  const handleOpenCandidateProfile = (applicationId) => {
+    setViewingCandidateId(applicationId);
+    setProfileSubTab("summary");
+    setShowAnonymisedCvModal(false);
+    setHighlightedEvidence("");
+    setHrNoteDraft("");
+  };
+
+  // =========================================================================
+  // HR JOB CRUD HANDLERS
+  // =========================================================================
+  const ensureHrPermission = () => {
+    if (currentUser?.role !== "hr") {
+      setRbacNotice("Access denied: Only HR can manage job postings.");
+      return false;
+    }
+    setRbacNotice("");
+    return true;
+  };
+
+  // Create a vacancy in PostgreSQL. The backend also creates its starter (draft) rubric.
+  const handleCreateJob = async (e) => {
+    e.preventDefault();
+    if (!ensureHrPermission() || !newJobTitle.trim()) return;
+    try {
+      const createdJob = await api.createJob({
+        title: newJobTitle.trim(),
+        department: newJobDepartment.trim() || "General",
+        location: newJobLocation.trim() || "Colombo, Sri Lanka",
+        type: newJobType,
+        description:
+          newJobDescription.trim() ||
+          "Role responsibilities and evaluation criteria to be defined by HR.",
+      });
+      setJobs((prev) => [createdJob, ...prev]);
+      setRubrics(await api.listRubrics()); // pick up the new job's starter rubric
+      setNewJobTitle("");
+      setNewJobDescription("");
+    } catch (err) {
+      setRbacNotice(err.message);
+    }
+  };
+
+  const handleStartEditJob = (job) => {
+    if (!ensureHrPermission()) return;
+    setEditingJobId(job.id);
+    setEditJobDraft({
+      title: job.title || "",
+      department: job.department || "",
+      location: job.location || "",
+      type: job.type || "Full-time",
+      description: job.description || "",
+    });
+  };
+
+  const handleSaveEditJob = async (jobId) => {
+    if (!ensureHrPermission() || !editJobDraft.title.trim()) return;
+    try {
+      const saved = await api.updateJob(jobId, {
+        title: editJobDraft.title.trim(),
+        department: editJobDraft.department.trim() || "General",
+        location: editJobDraft.location.trim() || "Colombo, Sri Lanka",
+        type: editJobDraft.type,
+        description: editJobDraft.description,
+      });
+      setJobs((prev) => prev.map((job) => (job.id === jobId ? saved : job)));
+      setEditingJobId(null);
+    } catch (err) {
+      setRbacNotice(err.message);
+    }
+  };
+
+  // "Delete" closes the vacancy on the server; its applications and history are kept.
+  const handleDeleteJob = async (jobId) => {
+    if (!ensureHrPermission()) return;
+    try {
+      await api.closeJob(jobId);
+      setJobs((prev) => prev.filter((job) => job.id !== jobId));
+      if (editingJobId === jobId) setEditingJobId(null);
+    } catch (err) {
+      setRbacNotice(err.message);
+    }
+  };
+
+  // =========================================================================
+  // JOB-SPECIFIC RUBRIC BUILDER HELPERS
+  // =========================================================================
+  const selectedJobObj = jobOptions.find((j) => j.id === selectedJobId);
+  const activeRubric = rubrics[selectedJobId] || {
+    jobTitle: selectedJobObj?.title || "Selected Role",
+    department: selectedJobObj?.department || "General",
+    version: "v1.0",
+    isPublishedToAi: false,
+    criteria: [],
+  };
+
+  const safeCriteria = Array.isArray(activeRubric.criteria) ? activeRubric.criteria : [];
+  const totalPoints = safeCriteria.reduce(
+    (acc, item) => acc + Number(item.maxPoints || 0),
+    0
+  );
+
+  const handleSuggestSkills = async () => {
+    if (!selectedJobId) return;
+    try {
+      const result = await api.suggestSkills(selectedJobId);
+      const criteria = [...result.essential.map(name=>({name,description:"Essential",maxPoints:10})),
+        ...result.desirable.map(name=>({name,description:"Desirable",maxPoints:5}))].slice(0,15)
+        .map((c,i)=>({...c,id:Date.now()+i}));
+      if (!criteria.length) {setRubricPublishedNotice("No job skills found in the description.");return;}
+      setRubrics(prev=>({...prev,[selectedJobId]:{...activeRubric,criteria}}));
+      setRubricPublishedNotice("Review the suggested skills and marks, then save the CV screening rubric.");
+    } catch (err) {setRubricPublishedNotice(err.message);}
+  };
+
+  const handleAddCriterion = (e) => {
+    e.preventDefault();
+    if (!newCriterionName.trim() || !selectedJobId) return;
+
+    const updatedRubric = {
+      ...activeRubric,
+      jobTitle: selectedJobObj?.title || activeRubric.jobTitle,
+      criteria: [
+        ...safeCriteria,
+        {
+          id: Date.now(),
+          name: newCriterionName.trim(),
+          maxPoints: Number(newCriterionPoints),
+        },
+      ],
+    };
+
+    setRubrics({
+      ...rubrics,
+      [selectedJobId]: updatedRubric,
+    });
+    setNewCriterionName("");
+    setNewCriterionPoints(10);
+    setRubricPublishedNotice("");
+  };
+
+  const handleStartEditCriterion = (criterion) => {
+    setEditingCriterionId(criterion.id);
+    setEditCriterionName(criterion.name);
+    setEditCriterionPoints(criterion.maxPoints);
+  };
+
+  const handleSaveEditCriterion = (criterionId) => {
+    if (!editCriterionName.trim() || !selectedJobId) return;
+
+    const updatedCriteria = safeCriteria.map((c) =>
+      c.id === criterionId
+        ? {
+            ...c,
+            name: editCriterionName.trim(),
+            maxPoints: Math.max(1, Number(editCriterionPoints) || 1),
+          }
+        : c
+    );
+
+    setRubrics({
+      ...rubrics,
+      [selectedJobId]: {
+        ...activeRubric,
+        jobTitle: selectedJobObj?.title || activeRubric.jobTitle,
+        criteria: updatedCriteria,
+      },
+    });
+
+    setEditingCriterionId(null);
+    setRubricPublishedNotice(
+      "Updated criterion. Click 'Save Criteria to AI' if you want to re-submit the updated rubric to AI."
+    );
+  };
+
+  const handleDeleteCriterion = (criterionId) => {
+    if (!selectedJobId) return;
+
+    const updatedCriteria = safeCriteria.filter((c) => c.id !== criterionId);
+    setRubrics({
+      ...rubrics,
+      [selectedJobId]: {
+        ...activeRubric,
+        jobTitle: selectedJobObj?.title || activeRubric.jobTitle,
+        criteria: updatedCriteria,
+      },
+    });
+    if (editingCriterionId === criterionId) setEditingCriterionId(null);
+    setRubricPublishedNotice("");
+  };
+
+  // Criteria edits above stay as a local draft until HR presses "Save Criteria to AI".
+  // Saving creates a NEW rubric version on the server (v1.0 -> v1.1), so older
+  // screenings still show which version they were scored against.
+  const handlePublishRubricToAi = async () => {
+    if (!selectedJobId || safeCriteria.length === 0) return;
+    try {
+      const saved = await api.publishRubric(
+        selectedJobId,
+        safeCriteria.map((c) => ({ name: c.name, description: c.description || "", maxPoints: Number(c.maxPoints) }))
+      );
+      setRubrics({ ...rubrics, [selectedJobId]: saved });
+      setRubricPublishedNotice(
+        `Saved ${safeCriteria.length} criteria (${totalPoints} pts) for ${activeRubric.jobTitle} as rubric ${saved.version}. AI CV Screening will now evaluate CVs using these criteria.`
+      );
+    } catch (err) {
+      setRubricPublishedNotice(err.message);
+    }
+  };
+
+  const handleDeleteSubmittedRubric = async () => {
+    if (!selectedJobId) return;
+    try {
+      const saved = await api.unpublishRubric(selectedJobId);
+      setRubrics({ ...rubrics, [selectedJobId]: saved });
+      setAiSummaryResult(null);
+      setBatchAiResults([]);
+      setRubricPublishedNotice(
+        `Deleted submitted AI rubric for ${activeRubric.jobTitle}. You can edit criteria and submit again anytime.`
+      );
+    } catch (err) {
+      setRubricPublishedNotice(err.message);
+    }
+  };
+
+  // =========================================================================
+  // AI CV SCREENING VIA OLLAMA qwen3:4b (SAVES FULL BREAKDOWN & SUMMARY)
+  // =========================================================================
+  const applicantsForSelectedJob = safeApplications.filter(
+    (app) => app.jobId === selectedJobId
+  );
+
+  // Runs the backend AI pipeline for ONE application:
+  // anonymise -> qwen3:4b evidence -> verify quotes -> backend calculates marks -> saved in PostgreSQL
+  const runAiScreenForApplication = async (targetApplicant) => {
+    if (!targetApplicant) return null;
+    const jobRecord = safeJobs.find((j) => j.id === targetApplicant.jobId);
+    const roleTitle = jobRecord?.title || rubrics[targetApplicant.jobId]?.jobTitle || targetApplicant.jobId;
+
+    setIsScanningAi(true);
+    try {
+      const updated = await api.screenOne(targetApplicant.id);
+      replaceApplication(updated);
+      return toScreeningResult(updated, roleTitle);
+    } catch (err) {
+      setRbacNotice(err.message);
+      return null;
+    } finally {
+      setIsScanningAi(false);
+    }
+  };
+
+  const handleScanSingleCv = async () => {
+    if (applicantsForSelectedJob.length === 0 || safeCriteria.length === 0) return;
+
+    const targetApplicant =
+      applicantsForSelectedJob.find((a) => a.id === selectedApplicantId) ||
+      applicantsForSelectedJob[0];
+
+    setBatchAiResults([]);
+    const result = await runAiScreenForApplication(targetApplicant);
+    if (result) setAiSummaryResult(result);
+  };
+
+  // Screens every CV for the selected role on the server (one by one) and shows them ranked.
+  // Ranking helps HR prioritise reading; it never shortlists or rejects anyone by itself.
+  const handleScanAllCvsForRole = async () => {
+    if (applicantsForSelectedJob.length === 0 || safeCriteria.length === 0) return;
+
+    setIsScanningAi(true);
+    setAiSummaryResult(null);
+    try {
+      const { results: updatedApps, failures } = await api.screenAll(selectedJobId);
+      setRbacNotice(failures.length ? failures.map(f => f.candidateCode + ": " + f.error).join("; ") : "Batch screening complete.");
+      updatedApps.forEach(replaceApplication);
+      setBatchAiResults(updatedApps.map((a) => toScreeningResult(a, activeRubric.jobTitle)));
+    } catch (err) {
+      setRbacNotice(err.message);
+    } finally {
+      setIsScanningAi(false);
+    }
+  };
+
+  // =========================================================================
+  // CANDIDATE PROFILE VIEW DATA (WHEN HR CLICKS "VIEW PROFILE")
+  // =========================================================================
+  const viewedCandidate = viewingCandidateId
+    ? safeApplications.find((app) => app.id === viewingCandidateId)
+    : null;
+
+  const viewedJobObj = viewedCandidate
+    ? safeJobs.find((j) => j.id === viewedCandidate.jobId)
+    : null;
+
+  const viewedRubric = viewedCandidate
+    ? rubrics[viewedCandidate.jobId] || {
+        jobTitle: viewedJobObj?.title || viewedCandidate.jobId,
+        version: "v1.0",
+        criteria: [],
+      }
+    : null;
+
+  // Build breakdown either from saved AI scan or preview rubric criteria
+  const profileBreakdown = viewedCandidate
+    ? Array.isArray(viewedCandidate.aiBreakdown) && viewedCandidate.aiBreakdown.length > 0
+      ? viewedCandidate.aiBreakdown
+      : (viewedRubric?.criteria || []).map((c) => ({
+          criterionName: c.name,
+          awarded: 0,
+          maxPoints: Number(c.maxPoints || 0),
+          evidence: `Not scanned yet — click "Run AI Screen" to evaluate against "${c.name}".`,
+        }))
+    : [];
+
+  const profileTotalMax =
+    typeof viewedCandidate?.aiMaxScore === "number" && viewedCandidate.aiMaxScore > 0
+      ? viewedCandidate.aiMaxScore
+      : profileBreakdown.reduce((sum, item) => sum + Number(item.maxPoints || 0), 0);
+
+  const profileTotalScore =
+    typeof viewedCandidate?.aiScore === "number" ? viewedCandidate.aiScore : 0;
+
+  const hasBeenAiScreened =
+    typeof viewedCandidate?.aiScore === "number" && profileTotalMax > 0;
+
+  const matchPercentage = hasBeenAiScreened
+    ? Math.round((profileTotalScore / profileTotalMax) * 100)
+    : 0;
+
+  const matchLabel = !hasBeenAiScreened
+    ? "Pending AI Scan"
+    : matchPercentage >= 80
+    ? "Excellent Match"
+    : matchPercentage >= 60
+    ? "Good Match"
+    : "Partial Match";
+
+  const matchRingColor = !hasBeenAiScreened
+    ? "#94a3b8"
+    : matchPercentage >= 80
+    ? "#16a34a"
+    : matchPercentage >= 60
+    ? "#d97706"
+    : "#d90429";
+
+  // Extract skill tags from anonymised CV text
+  const extractedSkillTags = viewedCandidate
+    ? ["Python", "Java", "React", "Node.js", "SQL", "Linux", "Cybersecurity", "Networking", "REST APIs", "Testing", "Problem Solving", "Communication"].filter(
+        (kw) =>
+          (viewedCandidate.anonymisedCvText || viewedCandidate.cvText || "")
+            .toLowerCase()
+            .includes(kw.toLowerCase())
+      )
+    : [];
+
+  // Filtered candidates list for the Candidates directory tab
+  const filteredApplications = safeApplications.filter((app) => {
+    const jobObj = safeJobs.find((j) => j.id === app.jobId);
+    const matchesSearch =
+      !candidateSearchQuery.trim() ||
+      app.candidateCode?.toLowerCase().includes(candidateSearchQuery.toLowerCase()) ||
+      (jobObj?.title || app.jobId).toLowerCase().includes(candidateSearchQuery.toLowerCase());
+
+    const matchesStatus =
+      candidateStatusFilter === "all" || app.status === candidateStatusFilter || (candidateStatusFilter==="interview" && app.status==="shortlisted");
+
+    return matchesSearch && matchesStatus;
+  });
+
+  return (
+    <section className="section-block" style={{ background: "#f8fafc", minHeight: "80vh" }}>
+      <div className="container">
+        {/* Greeting Header */}
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 12,
+            marginBottom: 24,
+          }}
+        >
+          <div>
+            <h1 className="section-title" style={{ fontSize: 28, marginBottom: 4 }}>
+              Welcome back, {currentUser?.fullName?.split(" ")[0] || "HR"}! 👋
+            </h1>
+            <p className="step-desc">
+              HR Workspace ({currentUser?.username}) — Live recruitment metrics, rubrics &amp; AI summaries.
+            </p>
+          </div>
+          <div
+            style={{
+              background: "#ffffff",
+              border: "1px solid #e2e8f0",
+              padding: "8px 14px",
+              borderRadius: 10,
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            {new Date().toLocaleDateString("en-GB", {
+              weekday: "short",
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            })}
+          </div>
+        </div>
+
+        {/* 1. LIVE HR DASHBOARD */}
+        {activeTab === "hr-dashboard" && (
+          <DashboardTab
+            hiredThisMonthCount={hiredThisMonthCount}
+            setActiveTab={setActiveTab}
+            setViewingCandidateId={setViewingCandidateId}
+            shortlistedCount={shortlistedCount}
+            totalApplicantsCount={totalApplicantsCount}
+            totalVacanciesCount={totalVacanciesCount}
+          />
+        )}
+
+        {/* 2A. CANDIDATE ANONYMOUS MATCH PROFILE VIEW (WHEN "VIEW PROFILE" IS CLICKED) */}
+        {activeTab === "hr-candidates" && viewedCandidate && (
+          <CandidateProfileView
+            extractedSkillTags={extractedSkillTags}
+            handleSaveHrNote={handleSaveHrNote}
+            handleUpdateApplicationStatus={handleUpdateApplicationStatus}
+            hasBeenAiScreened={hasBeenAiScreened}
+            highlightedEvidence={highlightedEvidence}
+            hrNoteDraft={hrNoteDraft}
+            isScanningAi={isScanningAi}
+            matchLabel={matchLabel}
+            matchPercentage={matchPercentage}
+            matchRingColor={matchRingColor}
+            profileBreakdown={profileBreakdown}
+            profileSubTab={profileSubTab}
+            profileTotalMax={profileTotalMax}
+            profileTotalScore={profileTotalScore}
+            rbacNotice={rbacNotice}
+            runAiScreenForApplication={runAiScreenForApplication}
+            setHighlightedEvidence={setHighlightedEvidence}
+            setHrNoteDraft={setHrNoteDraft}
+            setProfileSubTab={setProfileSubTab}
+            setShowAnonymisedCvModal={setShowAnonymisedCvModal}
+            setViewingCandidateId={setViewingCandidateId}
+            showAnonymisedCvModal={showAnonymisedCvModal}
+            viewedCandidate={viewedCandidate}
+            viewedJobObj={viewedJobObj}
+            viewedRubric={viewedRubric}
+          />
+        )}
+
+        {/* 2B. CANDIDATES DIRECTORY LIST (WITH VIEW PROFILE, SHORTLIST & REJECT) */}
+        {activeTab === "hr-candidates" && !viewedCandidate && (
+          <CandidatesTab
+            candidateSearchQuery={candidateSearchQuery}
+            candidateStatusFilter={candidateStatusFilter}
+            currentUser={currentUser}
+            filteredApplications={filteredApplications}
+            handleOpenCandidateProfile={handleOpenCandidateProfile}
+            handleUpdateApplicationStatus={handleUpdateApplicationStatus}
+            rbacNotice={rbacNotice}
+            safeJobs={safeJobs}
+            setCandidateSearchQuery={setCandidateSearchQuery}
+            setCandidateStatusFilter={setCandidateStatusFilter}
+          />
+        )}
+
+        {/* 3. JOB-SPECIFIC RUBRIC BUILDER */}
+        {activeTab === "hr-rubric" && (
+          <RubricBuilderTab
+            activeRubric={activeRubric}
+            editCriterionName={editCriterionName}
+            editCriterionPoints={editCriterionPoints}
+            editingCriterionId={editingCriterionId}
+            handleAddCriterion={handleAddCriterion}
+            handleDeleteCriterion={handleDeleteCriterion}
+            handleDeleteSubmittedRubric={handleDeleteSubmittedRubric}
+            handlePublishRubricToAi={handlePublishRubricToAi}
+            handleSuggestSkills={handleSuggestSkills}
+            handleSaveEditCriterion={handleSaveEditCriterion}
+            handleStartEditCriterion={handleStartEditCriterion}
+            jobOptions={jobOptions}
+            newCriterionName={newCriterionName}
+            newCriterionPoints={newCriterionPoints}
+            rubricPublishedNotice={rubricPublishedNotice}
+            safeCriteria={safeCriteria}
+            selectedJobId={selectedJobId}
+            setAiSummaryResult={setAiSummaryResult}
+            setBatchAiResults={setBatchAiResults}
+            setEditCriterionName={setEditCriterionName}
+            setEditCriterionPoints={setEditCriterionPoints}
+            setEditingCriterionId={setEditingCriterionId}
+            setNewCriterionName={setNewCriterionName}
+            setNewCriterionPoints={setNewCriterionPoints}
+            setRubricPublishedNotice={setRubricPublishedNotice}
+            setSelectedJobId={setSelectedJobId}
+            totalPoints={totalPoints}
+          />
+        )}
+
+        {/* 4. AI SCREENING & SUMMARY (BLIND CANDIDATE IDs + OLLAMA qwen3:4b) */}
+        {activeTab === "hr-screening" && (
+          <>
+          {rbacNotice && <p role="status" className="step-desc">{rbacNotice}</p>}
+          <ScreeningTab
+            activeRubric={activeRubric}
+            aiSummaryResult={aiSummaryResult}
+            applicantsForSelectedJob={applicantsForSelectedJob}
+            batchAiResults={batchAiResults}
+            handleOpenCandidateProfile={handleOpenCandidateProfile}
+            handleScanAllCvsForRole={handleScanAllCvsForRole}
+            handleScanSingleCv={handleScanSingleCv}
+            isScanningAi={isScanningAi}
+            jobOptions={jobOptions}
+            safeCriteria={safeCriteria}
+            selectedApplicantId={selectedApplicantId}
+            selectedJobId={selectedJobId}
+            setActiveTab={setActiveTab}
+            setAiSummaryResult={setAiSummaryResult}
+            setBatchAiResults={setBatchAiResults}
+            setSelectedApplicantId={setSelectedApplicantId}
+            setSelectedJobId={setSelectedJobId}
+            totalPoints={totalPoints}
+          />
+          </>
+        )}
+
+        {/* 5. HR JOBS MANAGEMENT */}
+        {activeTab === "hr-jobs" && (
+          <ManageJobsTab
+            currentUser={currentUser}
+            editJobDraft={editJobDraft}
+            editingJobId={editingJobId}
+            handleCreateJob={handleCreateJob}
+            handleDeleteJob={handleDeleteJob}
+            handleSaveEditJob={handleSaveEditJob}
+            handleStartEditJob={handleStartEditJob}
+            newJobDepartment={newJobDepartment}
+            newJobDescription={newJobDescription}
+            newJobLocation={newJobLocation}
+            newJobTitle={newJobTitle}
+            newJobType={newJobType}
+            rbacNotice={rbacNotice}
+            safeApplications={safeApplications}
+            safeJobs={safeJobs}
+            setEditJobDraft={setEditJobDraft}
+            setEditingJobId={setEditingJobId}
+            setNewJobDepartment={setNewJobDepartment}
+            setNewJobDescription={setNewJobDescription}
+            setNewJobLocation={setNewJobLocation}
+            setNewJobTitle={setNewJobTitle}
+            setNewJobType={setNewJobType}
+          />
+        )}
+
+        {/* 6. HR PIPELINE TAB */}
+        {activeTab === "hr-pipeline" && (
+          <PipelineTab applications={safeApplications} jobs={safeJobs} onMove={handleUpdateApplicationStatus} notice={rbacNotice} />
+        )}
+      </div>
+    </section>
+  );
+}
