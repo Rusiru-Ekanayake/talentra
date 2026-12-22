@@ -1,25 +1,32 @@
 # Talentra
 
-AI-assisted hiring system built for our COMP50074 group project (Surge Global, Scenario 02).
+Talentra is an AI-assisted recruitment system developed for our COMP50074 group project based on the Surge Global client scenario.
 
-The idea is to make CV screening and interviews easier for the hiring team. Talentra checks CVs against the job's scoring criteria and shows the evidence behind each score. The hiring team, not the AI, makes the decisions.
+The main purpose of the application is to simplify CV screening and help recruitment teams assess candidates more consistently. The system provides scores and supporting evidence based on job requirements, while the final hiring decision remains with the hiring team.
 
-## What it does
+## Main features
 
-- Candidates apply with their email and PDF CV. They can check their status later using their candidate ID and a short private tracking code (like 7K2M-4X9P-W6RT), without signing in.
-- HR creates vacancies and CV screening criteria, screens CVs and shortlists candidates for interview. Shortlisting sends the candidate to the interviewer.
-- Interviewers prepare CV-based questions, create their own interview rubric for each job role, and submit interview marks and final remarks to the hiring manager.
-- Hiring managers review completed interviews and make the final decision.
+- Candidates can apply for vacancies by submitting their email address and PDF CV. They can track their application using their candidate ID and private tracking code.
+- HR can create vacancies, define screening criteria, review CV scores and shortlist candidates.
+- Interviewers can prepare candidate-specific questions, create interview rubrics and submit their marks and feedback.
+- Hiring managers can review interview results and make the final recruitment decision.
 
-## Stack
+## Technologies used
 
-React, Vite, Node.js, Express, PostgreSQL 16 and Ollama (Qwen 3 4B). We use Docker Compose to run the app locally.
+- Frontend: React and Vite
+- Backend: Node.js and Express
+- Database: PostgreSQL 16
+- AI model: Qwen3 4B through Ollama
+- Containerisation: Docker Compose
+- Version control: Git and GitHub
 
-## Running locally
+## Running the application
 
-Install Git, Docker Desktop and Ollama. Start Docker Desktop and make sure Ollama is running.
+### Using Docker
 
-In PowerShell:
+Make sure Git, Docker Desktop and Ollama are installed before running the application.
+
+Open PowerShell and run:
 
 ```powershell
 git clone https://github.com/Rusiru-Ekanayake/talentra.git
@@ -28,19 +35,33 @@ ollama pull qwen3:4b
 Copy-Item .env.example .env
 ```
 
-Open `.env` and change the database password and JWT secret. Then run:
+Update the database password and JWT secret in the `.env` file.
+
+Start the application using:
 
 ```powershell
 docker compose up --build
 ```
 
-Open http://localhost:8080. The backend creates the database tables and loads demo data on startup.
+Once the containers are running, open:
 
-To stop the containers, run `docker compose down`. This keeps the database and uploaded files.
+http://localhost:8080
 
-### Without Docker
+The database tables and sample data are created automatically on startup.
 
-For development, install Node.js 22 and PostgreSQL 16 as well. Create a local PostgreSQL database and user:
+To stop the application:
+
+```powershell
+docker compose down
+```
+
+The database records and uploaded files will be retained.
+
+### Running without Docker
+
+For local development, install Node.js 22, PostgreSQL 16 and Ollama.
+
+Create the PostgreSQL user and database:
 
 ```powershell
 psql -U postgres -c "CREATE USER talentra WITH PASSWORD 'change-me';"
@@ -48,9 +69,11 @@ psql -U postgres -c "CREATE DATABASE talentra OWNER talentra;"
 Copy-Item backend/.env.example backend/.env
 ```
 
-Update `DATABASE_URL` and `JWT_SECRET` in `backend/.env`. The database credentials must match the ones you created. Ollama should be running on port 11434.
+Replace `change-me` with your own local database password.
 
-Run the backend and frontend in two separate terminals:
+Update `DATABASE_URL` and `JWT_SECRET` in `backend/.env` and make sure Ollama is running on port 11434.
+
+Start the backend:
 
 ```powershell
 cd backend
@@ -58,15 +81,19 @@ npm install
 npm run dev
 ```
 
+Open another terminal and start the frontend:
+
 ```powershell
 cd frontend
 npm install
 npm run dev
 ```
 
-Open http://localhost:5173. The backend runs on port 4000.
+Frontend: http://localhost:5173
 
-### Demo accounts
+Backend: http://localhost:4000
+
+## Demo accounts
 
 | Username | Role |
 | --- | --- |
@@ -75,9 +102,15 @@ Open http://localhost:5173. The backend runs on port 4000.
 | ricky.b | Hiring Manager |
 | kavindi.r | Management |
 
-Demo password: `SurgeDemo@2026`. These accounts are for local testing with sample data only. Candidates apply directly from the vacancies page.
+Demo password: `SurgeDemo@2026`
 
-### Tests
+These accounts are intended for local testing with sample data only. Do not expose the demo application publicly using these credentials.
+
+Candidates do not require an account to apply for vacancies.
+
+## Testing
+
+To run the backend tests:
 
 ```powershell
 cd backend
@@ -85,26 +118,30 @@ npm install
 npm test
 ```
 
-The tests cover scoring, CV anonymisation, evidence checks, role permissions, private application tracking, interview handoff, interview rubrics and scorecards. Some tests use simulated database and AI responses; they do not replace testing the running app.
+The tests cover CV screening, score calculation, anonymisation, evidence verification, user permissions, application tracking and interview workflows.
 
-## Project folders
+Some tests use simulated database and AI responses. Further testing is required with the complete application running.
 
-```
-frontend/           React pages, components and API client
-backend/src/        API routes, controllers and services
-backend/src/services/ai/
-                    CV anonymisation, prompts and evidence checks
-backend/database/   PostgreSQL schema
-backend/test/       Backend tests
-docker-compose.yml   Local container setup
+## Project structure
+
+```text
+talentra/
+├── frontend/           # React application
+├── backend/
+│   ├── src/            # API routes, controllers and services
+│   ├── database/       # PostgreSQL database schema
+│   └── test/           # Backend tests
+├── docker-compose.yml
+├── .env.example
+└── README.md
 ```
 
 ## Current limitations
 
-- CV anonymisation uses rules and can miss unusual formats.
-- Scanned PDFs are not supported yet.
-- If Ollama is unavailable or returns an invalid result, screening uses a labelled fallback.
-- Candidates need to keep their private tracking code. Code recovery is not implemented yet.
-- Application updates are available in the app. Email delivery and expanded reporting are planned for the next sprint.
+- CV anonymisation may not identify personal information in every CV format.
+- Scanned PDF documents are not currently supported.
+- A keyword-based fallback is used when Ollama cannot return a valid response.
+- Candidates must retain their private tracking code, as code recovery has not been implemented.
+- Email notifications and extended management reporting are planned for the next sprint.
 
-The app is currently a development prototype. Live end-to-end testing is still needed.
+Talentra is currently a development prototype. Further end-to-end testing and improvements are planned for Sprint 2.
