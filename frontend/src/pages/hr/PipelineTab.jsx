@@ -10,7 +10,7 @@ export default function PipelineTab({ applications = [], jobs = [], onMove, noti
   return <section className="job-card" style={{ padding: 24 }}>
     <h2 className="job-title">Recruitment Pipeline</h2>
     {notice && <p role="status" className="step-desc">{notice}</p>}
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 12 }}>
       {STAGES.map(stage => {
         const apps=applications.filter(a=>stage.values.includes(a.status));
         return <section key={stage.label} style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 12 }}>

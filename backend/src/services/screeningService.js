@@ -24,12 +24,12 @@ import { hasExactCriteria } from "./ai/criterionValidation.js";
 
 // What we accept back from the model. Anything else is treated as a failed AI call.
 const aiOutputSchema = z.object({
-  summary: z.string().max(1500),
-  skills: z.array(z.string().max(40)).max(12),
+  summary: z.string(),
+  skills: z.array(z.string()),
   criteria: z.array(z.object({
     criterionId: z.coerce.number().int(),
     rating: z.coerce.number().int().min(0).max(4),
-    evidenceQuote: z.string().max(600),
+    evidenceQuote: z.string(),
   })),
 });
 
@@ -44,8 +44,14 @@ async function getEvidence({ jobTitle, criteria, anonymisedCv }) {
     if (!hasExactCriteria(criteria, parsed.criteria)) throw new Error("AI returned missing, duplicate or extra criteria");
     return { evidence: parsed, engine: MODEL_LABEL, aiError: null };
   } catch (err) {
-    return { evidence: keywordEvidence({ criteria, anonymisedCv }), engine: "Keyword fallback", aiError: err.message };
-  }
+    console.error("[AI Screening] Qwen failed:", err.message);
+
+    return {
+        evidence: keywordEvidence({ criteria, anonymisedCv }),
+        engine: "Keyword fallback",
+        aiError: err.message
+    };
+}
 }
 
 export async function screenApplication({ application, rubric, jobTitle, candidateName, actorId }) {
@@ -75,7 +81,9 @@ export async function screenApplication({ application, rubric, jobTitle, candida
   const score = scoreRubric(perCriterion);
 
   // Only keep skills that genuinely appear in the CV text (no invented skills)
-  const skills = evidence.skills.filter((s) => anonymisedCv.toLowerCase().includes(s.toLowerCase())).slice(0, 8);
+  const skills = evidence.skills.filter(
+  (s) => anonymisedCv.toLowerCase().includes(s.toLowerCase())
+);
 
   // Step 8: save in one transaction
   const client = await pool.connect();

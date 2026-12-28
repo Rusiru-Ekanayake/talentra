@@ -6,7 +6,7 @@ export const MODEL_LABEL = `Ollama (${config.ollamaModel})`;
 
 // messages: [{ role: "system" | "user", content }]
 // jsonSchema: Ollama "structured outputs" - the model is forced to answer in this JSON shape.
-export async function chatJson(messages, jsonSchema, { timeoutMs = 150000 } = {}) {
+export async function chatJson(messages, jsonSchema, { timeoutMs = 600000 } = {}) {
   const res = await fetch(`${config.ollamaUrl}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -14,7 +14,8 @@ export async function chatJson(messages, jsonSchema, { timeoutMs = 150000 } = {}
     body: JSON.stringify({
       model: config.ollamaModel,
       stream: false,
-      think: false,                           // qwen3 "thinking" off: faster, cleaner JSON
+      think: false,
+      keep_alive: "30m",                          // qwen3 "thinking" off: faster, cleaner JSON
       format: jsonSchema,
       options: { temperature: 0 },            // 0 = most repeatable answers for the same CV
       messages,

@@ -326,20 +326,6 @@ body {
 
 .job-card:hover {
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
-  transform: translateY(-2px);
-}
-
-/* Soft rose corner accent inside job cards */
-.job-card::after {
-  content: "";
-  position: absolute;
-  right: -28px;
-  bottom: -28px;
-  width: 96px;
-  height: 96px;
-  border-radius: 999px;
-  background: var(--bg-rose-tint);
-  pointer-events: none;
 }
 
 .job-card-top {
