@@ -122,6 +122,22 @@ The tests cover CV screening, score calculation, anonymisation, evidence verific
 
 Some tests use simulated database and AI responses. Further testing is required with the complete application running.
 
+Frontend logic tests:
+
+```powershell
+cd frontend
+node --test test/*.test.js
+npm run build
+```
+
+### Recruitment pipeline and security review
+
+The HR Pipeline shows the seven recruitment stages, live screening marks, assigned interviewers and security review cases. A completed CV screening appears in Screened even if the stored application decision is still Applied.
+
+Security review tables are created automatically on backend startup, including existing PostgreSQL databases. Existing flagged screenings are backfilled without duplicating detection records. A pending security flag prevents a recruitment decision. A confirmed concern prevents further progression until cleared; an authorised human can reject with a recorded reason. Neither detection nor a security review automatically rejects a candidate. Detection is heuristic and cannot guarantee detection of every prompt injection.
+
+Existing HR, interviewer and hiring-manager responsibilities are preserved. The database retains flag detections, review history and recruitment audit entries.
+
 ## Project structure
 
 ```text

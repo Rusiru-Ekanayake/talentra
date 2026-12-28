@@ -72,6 +72,9 @@ export const api = {
     request(`/applications/${appId}/status`, { method: "PATCH", body: { status, reason } }),
   addNote: (appId, text) => request(`/applications/${appId}/notes`, { method: "POST", body: { text } }),
 
+  listSecurityFlags: () => request("/security-flags"),
+  reviewSecurityFlag: (id, outcome, expectedStatus, reason) => request(`/security-flags/${id}`, { method: "PATCH", body: { outcome, expectedStatus, reason } }),
+
   // ---- Interview preparation and feedback ----
   suggestSkills: (jobId) => request(`/interviews/jobs/${jobId}/skills`, { method: "POST" }),
   generateCandidateQuestions: (id) => request(`/interviews/${id}/questions/generate`,{method:"POST"}),

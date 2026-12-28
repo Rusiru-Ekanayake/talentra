@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Users, CheckCircle2, Sparkles, UserCheck, X, ShieldCheck, ArrowLeft, Bookmark, XCircle, ArrowRight, FileText, Search, BarChart3, Clock } from "lucide-react";
 import { EvidenceBadge } from "./hrHelpers";
 import { screeningStage } from "./recruitmentMetrics.js";
+import { canShortlist, canReject, hasBlockingSecurity } from "./pipelineData.js";
 
 export default function CandidateProfileView({
   extractedSkillTags,
@@ -142,7 +143,7 @@ export default function CandidateProfileView({
               <span>Anonymous Profile</span>
               <span>•</span>
               <span>
-                Applied for <strong>{viewedJobObj?.title || viewedCandidate.jobId}</strong>
+                Applied for <strong>{viewedJobObj?.title || viewedCandidate.jobTitle || viewedCandidate.jobId}</strong>
               </span>
               <span>•</span>
               <span>{viewedCandidate.appliedDate}</span>
@@ -201,7 +202,7 @@ export default function CandidateProfileView({
             </div>
           </div>
 
-          {(["applied","screened","shortlisted"].includes(viewedCandidate.status) || (viewedCandidate.status==="interview"&&!viewedCandidate.hasInterview)) ? (
+          {canShortlist(viewedCandidate) ? (
             <button type="button" className="btn-red" onClick={()=>handleUpdateApplicationStatus(viewedCandidate.id,"interview")}>
               <UserCheck size={15}/> <span>Shortlist for Interview</span>
             </button>
@@ -211,6 +212,9 @@ export default function CandidateProfileView({
         </div>
       </div>
 
+      {viewedCandidate.assignedInterviewer && <p className="step-desc">Assigned interviewer: <strong>{viewedCandidate.assignedInterviewer}</strong> · {viewedCandidate.scorecardSubmitted ? "Scorecard submitted" : viewedCandidate.questionsApproved ? "Questions prepared" : "Interview assigned"}</p>}
+      {viewedCandidate.status === "rejected" && viewedCandidate.latestDecision && <p className="step-desc">Rejection reason: {viewedCandidate.latestDecision.reason} · {viewedCandidate.latestDecision.decidedBy}</p>}
+      {hasBlockingSecurity(viewedCandidate) && <p role="status" style={{color:"#92400e",background:"#fff4e5",padding:12,borderRadius:8}}>Security review required. Review the flagged CV in the Recruitment Pipeline before advancing this candidate.</p>}
       {/* Sub-Navigation Tabs: Summary | Score Breakdown | Recruitment Journey */}
       <div
         style={{
@@ -796,11 +800,11 @@ export default function CandidateProfileView({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          {["applied","screened","shortlisted"].includes(viewedCandidate.status)&&
+          {canReject(viewedCandidate)&&
             <button type="button" className="btn-outline-red" onClick={()=>handleUpdateApplicationStatus(viewedCandidate.id,"rejected")}>
               <XCircle size={15}/> Reject
             </button>}
-          {(["applied","screened","shortlisted"].includes(viewedCandidate.status)||(viewedCandidate.status==="interview"&&!viewedCandidate.hasInterview))&&
+          {canShortlist(viewedCandidate)&&
             <button type="button" className="btn-red" onClick={()=>handleUpdateApplicationStatus(viewedCandidate.id,"interview")}>
               Shortlist for Interview <ArrowRight size={15}/>
             </button>}

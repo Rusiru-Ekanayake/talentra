@@ -13,7 +13,7 @@
 import { z } from "zod";
 import { pool } from "../db/pool.js";
 import { anonymiseCv, containsDirectIdentifiers } from "./ai/anonymiser.js";
-import { detectPromptInjection } from "./ai/injectionGuard.js";
+import { recordSecurityDetection } from "./securityReview.js";
 import { chatJson, MODEL_LABEL } from "./ai/ollamaClient.js";
 import { SYSTEM_PROMPT, RESPONSE_SCHEMA, PROMPT_VERSION, buildUserPrompt } from "./ai/prompts.js";
 import { keywordEvidence } from "./ai/keywordFallback.js";
@@ -55,6 +55,8 @@ async function getEvidence({ jobTitle, criteria, anonymisedCv }) {
 }
 
 export async function screenApplication({ application, rubric, jobTitle, candidateName, actorId }) {
+  // Persist a suspicious-input case before AI inference (even if the scan later fails).
+  const suspicious = await recordSecurityDetection(application, candidateName, actorId);
   // Steps 1-2: blind the CV, then make sure nothing obvious leaked through
   const { text: anonymisedCv, removed } = anonymiseCv(application.cv_text, (candidateName || "").split(/\s+/));
   if (containsDirectIdentifiers(anonymisedCv)) {
@@ -63,9 +65,8 @@ export async function screenApplication({ application, rubric, jobTitle, candida
   }
 
   // Step 3: prompt-injection flags (checked on the ORIGINAL text, where hidden text would be)
-  const injection = detectPromptInjection(application.cv_text);
   const flags = [];
-  if (injection.suspicious) flags.push("possible_prompt_injection");
+  if (suspicious) flags.push("possible_prompt_injection");
 
   // Steps 4-5: AI evidence (or fallback)
   const { evidence, engine, aiError } = await getEvidence({ jobTitle, criteria: rubric.criteria, anonymisedCv });

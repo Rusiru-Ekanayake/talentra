@@ -2,6 +2,7 @@
 // Part of the HR workspace (see ../HrWorkspacePage.jsx, which owns the state and passes it in as props).
 import React from "react";
 import { screeningStage } from "./recruitmentMetrics.js";
+import { canShortlist, canReject } from "./pipelineData.js";
 import { UserCheck, Eye, XCircle } from "lucide-react";
 
 export default function CandidatesTab({
@@ -143,7 +144,7 @@ export default function CandidatesTab({
 
                 {/* Shortlist Button */}
                 {currentUser?.role === "hr" &&
-                  (["applied","screened","shortlisted"].includes(app.status) || (app.status==="interview"&&!app.hasInterview)) && (
+                  canShortlist(app) && (
                     <button
                       type="button"
                       className="btn-red"
@@ -159,7 +160,7 @@ export default function CandidatesTab({
 
                 {/* Reject Button */}
                 {currentUser?.role === "hr" &&
-                  ["applied","screened","shortlisted"].includes(app.status) && (
+                  canReject(app) && (
                     <button
                       type="button"
                       onClick={() =>

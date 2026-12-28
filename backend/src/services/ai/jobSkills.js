@@ -1,3 +1,5 @@
+import { allocateRubricPoints } from "../rubricWeights.js";
+
 // Ground suggestions in the saved job description, not the title or general knowledge.
 const normalise = text => String(text || "").normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
 const wordChar = char => !!char && /[\p{L}\p{N}_]/u.test(char);
@@ -26,17 +28,28 @@ function explicitlyPreferred(description, skill) {
 }
 
 export function groundJobSkills(result, description) {
-  const essential = [], desirable = [], seen = new Set();
-  let omitted = 0;
+  const essential = [], desirable = [], seen = new Set(), weighted = [];
+  let omitted = 0, defaultedWeights = 0;
   // Keep a valid classification once. Explicitly desirable entries take precedence.
   for (const [items, target] of [[result.desirable, desirable], [result.essential, essential]]) {
     for (const item of items) {
-      const key = normalise(item);
-      if (!containsPhrase(description, item)) { omitted++; continue; }
+      const name = typeof item === "string" ? item.trim() : item.name.trim();
+      const key = normalise(name);
+      if (!containsPhrase(description, name)) { omitted++; continue; }
       if (seen.has(key)) continue;
       seen.add(key);
-      (target === essential && explicitlyPreferred(description, item) ? desirable : target).push(item.trim());
+      const preferred = target === desirable || explicitlyPreferred(description, name);
+      (preferred ? desirable : essential).push(name);
+      let weight = typeof item === "string" ? NaN : Number(item.weight);
+      if (!Number.isFinite(weight) || weight <= 0) {
+        weight = preferred ? 1 : 2;
+        defaultedWeights++;
+      }
+      weighted.push({name, description: preferred ? "Nice-to-have" : "Must-have", weight});
     }
   }
-  return {essential, desirable, omitted};
+  const points = allocateRubricPoints(weighted.map(c => c.weight));
+  const criteria = weighted.map((c,i) => ({name:c.name, description:c.description, maxPoints:points[i]}))
+    .sort((a,b) => Number(a.description === "Nice-to-have") - Number(b.description === "Nice-to-have"));
+  return {essential, desirable, omitted, criteria, defaultedWeights, totalPoints:points.reduce((sum,p)=>sum+p,0)};
 }

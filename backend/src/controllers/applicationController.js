@@ -3,6 +3,7 @@ import { z } from "zod";
 import { pool, query } from "../db/pool.js";
 import { recordAudit } from "../services/auditService.js";
 import { shortlistAndHandoff } from "../services/interviewHandoff.js";
+import { securityDecisionBlock } from "../services/securityReview.js";
 import { sendStageNotification } from "../services/notificationService.js";
 import { anonymiseCv, containsDirectIdentifiers } from "../services/ai/anonymiser.js";
 
@@ -15,11 +16,19 @@ function safeBlindText(text) {
   return containsDirectIdentifiers(cleaned) ? "" : cleaned;
 }
 
-export function toStaffApplication(row, screening, notes) {
+export function toStaffApplication(row, screening, notes, metadata = {}) {
   return {
     id: row.app_code,
     candidateCode: row.candidate_code,
     jobId: row.job_id,
+    jobTitle: metadata.job_title || null,
+    department: metadata.department || null,
+    assignedInterviewer: metadata.interviewer_name || null,
+    interviewStatus: metadata.interview_status || null,
+    questionsApproved: Boolean(metadata.questions_approved),
+    scorecardSubmitted: Boolean(metadata.scorecard_submitted),
+    securityFlags: metadata.security_flags || [],
+    latestDecision: metadata.latest_decision || null,
     cvFileName: `${row.candidate_code}_CV.pdf`,      // blind file name, never the uploaded name
     // Never send extracted raw CV text on the blind staff route.
     anonymisedCvText: safeBlindText(screening?.anonymised_text),
@@ -67,7 +76,7 @@ async function loadLatestScreenings(appIds) {
               WHERE sc.screening_id = s.id) AS criteria
        FROM screenings s JOIN rubrics r ON r.id = s.rubric_id
       WHERE s.application_id = ANY($1)
-      ORDER BY s.application_id, s.created_at DESC`,
+      ORDER BY s.application_id, s.created_at DESC, s.id DESC`,
     [appIds]
   );
   return Object.fromEntries(rows.map((r) => [r.application_id, r]));
@@ -82,6 +91,27 @@ async function loadNotes(appIds) {
   const map = {};
   for (const n of rows) (map[n.application_id] ??= []).push(n);
   return map;
+}
+
+async function loadPipelineMetadata(appIds) {
+  if (!appIds.length) return {};
+  const {rows}=await query(`SELECT a.id AS application_id,j.title AS job_title,j.department,
+    i.interviewer_name,i.interview_status,i.questions_approved,i.scorecard_submitted,
+    COALESCE((SELECT json_agg(json_build_object('id',f.id,'status',f.status) ORDER BY f.id)
+      FROM cv_security_flags f WHERE f.application_id=a.id),'[]'::json) AS security_flags,
+    (SELECT json_build_object('type',d.decision,'reason',d.reason,'decidedAt',d.decided_at,'decidedBy',u.full_name)
+      FROM decisions d JOIN users u ON u.id=d.decided_by WHERE d.application_id=a.id
+      ORDER BY d.decided_at DESC,d.id DESC LIMIT 1) AS latest_decision
+    FROM applications a JOIN jobs j ON j.id=a.job_id
+    LEFT JOIN LATERAL (
+      SELECT u.full_name AS interviewer_name,v.status AS interview_status,
+        EXISTS(SELECT 1 FROM interview_candidate_questions q WHERE q.interview_id=v.id) AS questions_approved,
+        EXISTS(SELECT 1 FROM scorecards sc WHERE sc.interview_id=v.id) AS scorecard_submitted
+      FROM interviews v JOIN users u ON u.id=v.interviewer_id
+      WHERE v.application_id=a.id AND v.status IN ('scheduled','completed')
+      ORDER BY v.created_at DESC,v.id DESC LIMIT 1
+    ) i ON TRUE WHERE a.id=ANY($1)`,[appIds]);
+  return Object.fromEntries(rows.map(r=>[r.application_id,r]));
 }
 
 // ---------- GET /api/applications ----------
@@ -110,8 +140,12 @@ export async function listApplications(req, res) {
     : await query("SELECT a.*, EXISTS(SELECT 1 FROM interviews i WHERE i.application_id=a.id AND i.status IN ('scheduled','completed')) AS has_interview FROM applications a ORDER BY applied_at DESC");
 
   const ids = rows.map((r) => r.id);
-  const [screenings, notes] = await Promise.all([loadLatestScreenings(ids), loadNotes(ids)]);
-  res.json(rows.map((r) => toStaffApplication(r, screenings[r.id], role === "interviewer" ? [] : notes[r.id] || [])));
+  const [screenings, notes, metadata] = await Promise.all([loadLatestScreenings(ids), loadNotes(ids), loadPipelineMetadata(ids)]);
+  res.json(rows.map((r) => {
+    const meta=metadata[r.id]||{};
+    return toStaffApplication(r, screenings[r.id], role === "interviewer" ? [] : notes[r.id] || [],
+      role==="interviewer"?{...meta,latest_decision:null}:meta);
+  }));
 }
 
 // Used by other controllers: find the DB row for "APP-001"
@@ -123,8 +157,8 @@ export async function findApplicationByCode(appCode) {
 export async function getStaffApplication(appCode) {
   const row = await findApplicationByCode(appCode);
   if (!row) return null;
-  const [screenings, notes] = await Promise.all([loadLatestScreenings([row.id]), loadNotes([row.id])]);
-  return toStaffApplication(row, screenings[row.id], notes[row.id] || []);
+  const [screenings, notes, metadata] = await Promise.all([loadLatestScreenings([row.id]), loadNotes([row.id]), loadPipelineMetadata([row.id])]);
+  return toStaffApplication(row, screenings[row.id], notes[row.id] || [], metadata[row.id]);
 }
 
 // ---------- POST /api/applications (candidate applies) ----------
@@ -171,12 +205,12 @@ export async function createApplication(req, res) {
 const TRANSITIONS = {
   applied: ["screened","rejected"],
   screened: ["rejected"],
-  shortlisted: ["rejected","applied"], // legacy records only
+  shortlisted: [], // legacy records can only use the interviewer assignment handoff
   interview: ["offer","rejected"], // legacy completed interview only
   decision_pending: ["offer","rejected"],
   offer: ["hired","rejected"],
   hired: [],
-  rejected: ["applied"],
+  rejected: [],
 };
 const DECISION_FOR = { rejected:"reject", offer:"offer", hired:"hire" };
 
@@ -194,8 +228,12 @@ export async function updateStatus(req,res) {
   }
   const app=await findApplicationByCode(req.params.id);
   if(!app)return res.status(404).json({error:"Application not found"});
+  if(app.status==="rejected"&&status==="applied")return res.status(403).json({error:"A rejected recruitment decision cannot be reopened by HR."});
   if(!TRANSITIONS[app.status].includes(status))return res.status(409).json({error:`Cannot move a candidate from "${app.status}" to "${status}"`});
-  if(app.status==="rejected"&&app.has_interview&&status==="applied")return res.status(403).json({error:"A final hiring decision cannot be reopened by HR."});
+  if(req.user.role==="hr" && status==="rejected" && !reason.trim())
+    return res.status(400).json({error:"Enter a reason for rejecting the application."});
+  if(req.user.role==="hr" && app.status==="shortlisted" && app.has_interview)
+    return res.status(403).json({error:"The hiring manager handles decisions after interview assignment."});
   const finalStage=["interview","decision_pending","offer"].includes(app.status);
   if((finalStage||["offer","hired"].includes(status))&&req.user.role!=="hiring_manager")
     return res.status(403).json({error:"Only the hiring manager can make the final decision after interview."});
@@ -209,6 +247,14 @@ export async function updateStatus(req,res) {
   const client=await pool.connect();
   try {
     await client.query("BEGIN");
+    // Serialize recruitment decisions against security detection and review.
+    await client.query("SELECT id FROM applications WHERE id=$1 FOR UPDATE",[app.id]);
+    const hold=await securityDecisionBlock(client,app.id,status);
+    if(hold){await client.query("ROLLBACK");return res.status(409).json({error:hold});}
+    if(req.user.role==="hr" && ["screened","rejected"].includes(status)){
+      const {rows:[screening]}=await client.query("SELECT id FROM screenings WHERE application_id=$1 AND total_max>0 LIMIT 1",[app.id]);
+      if(!screening){await client.query("ROLLBACK");return res.status(409).json({error:"Screen the CV before recording a recruitment decision."});}
+    }
     const {rowCount}=await client.query("UPDATE applications SET status=$2,status_updated_at=NOW() WHERE id=$1 AND status=$3",[app.id,status,app.status]);
     if(!rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"Status has changed. Refresh the application."})}
     if(DECISION_FOR[status])await client.query("INSERT INTO decisions(application_id,decision,reason,decided_by) VALUES($1,$2,$3,$4)",[app.id,DECISION_FOR[status],reason,req.user.id]);

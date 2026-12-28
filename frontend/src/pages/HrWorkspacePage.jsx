@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { api } from "../services/api";
 import { toScreeningResult } from "./hr/hrHelpers";
 import { screeningStage, extractedSkills, countHiredThisMonth } from "./hr/recruitmentMetrics.js";
-import { isStarterRubric, suggestedCriteria, skillCategory } from "./hr/jobSkillDraft.js";
+import { isStarterRubric, suggestedCriteria, skillCategory, rebalanceCriteria } from "./hr/jobSkillDraft.js";
 import DashboardTab from "./hr/DashboardTab";
 import CandidateProfileView from "./hr/CandidateProfileView";
 import CandidatesTab from "./hr/CandidatesTab";
@@ -108,16 +108,24 @@ export default function HrWorkspacePage({
   // The backend re-checks the role and the allowed stage move, records the decision
   // in the audit log and sends the candidate an approved notification.
   // =========================================================================
-  const handleUpdateApplicationStatus = async (applicationId, newStatus) => {
+  const handleUpdateApplicationStatus = async (applicationId, newStatus, reason = "") => {
     if (currentUser?.role !== "hr") {
       setRbacNotice("Access denied: Only HR can update candidate status.");
-      return;
+      return null;
     }
+    if (newStatus === "rejected" && !reason.trim()) {
+      reason = window.prompt("Enter a reason for rejection:")?.trim() || "";
+      if (!reason) return null;
+    }
+    setRbacNotice("");
     try {
-      replaceApplication(await api.updateStatus(applicationId, newStatus));
-      setRbacNotice(newStatus === "interview" ? "Candidate shortlisted and sent to the interviewer." : "");
+      const updated = await api.updateStatus(applicationId, newStatus, reason);
+      replaceApplication(updated);
+      setRbacNotice(newStatus === "interview" ? "Candidate assigned to the interviewer." : "Recruitment status updated.");
+      return updated;
     } catch (err) {
       setRbacNotice(err.message); // e.g. 'Cannot move a candidate from "applied" to "hired"'
+      return null;
     }
   };
 
@@ -265,7 +273,8 @@ export default function HrWorkspacePage({
       setRubricDrafts(prev => ({...prev, [jobId]: criteria}));
       const note = criteria.length > 15 ? " Keep up to 15 criteria before publishing." : "";
       const omitted = result.omitted ? ` ${result.omitted} unsupported suggestion(s) omitted.` : "";
-      setSuggestionNotices(prev => ({...prev, [jobId]: `Extracted ${criteria.length} job-specific skills using ${result.engine}. Review the categories and marks before publishing.${omitted}${note}`}));
+      const defaulted = result.defaultedWeights ? ` ${result.defaultedWeights} missing or invalid weight(s) were assigned default importance; review their marks.` : "";
+      setSuggestionNotices(prev => ({...prev, [jobId]: `Extracted ${criteria.length} job-specific skills using ${result.engine}. Suggested weights are balanced to 100 marks. Review before publishing.${omitted}${defaulted}${note}`}));
     } catch (err) {
       setSuggestionNotices(prev => ({...prev, [jobId]: err.message + " The vacancy is saved; retry or add criteria manually."}));
     } finally {
@@ -340,6 +349,12 @@ export default function HrWorkspacePage({
     setRubricPublishedNotice("");
   };
 
+  const handleRebalanceMarks = () => {
+    if (isSuggesting || !safeCriteria.length) return;
+    setDraft(rebalanceCriteria(safeCriteria));
+    setRubricPublishedNotice("Marks rebalanced proportionally to total 100. Review and save the rubric.");
+  };
+
   // Criteria edits above stay as a local draft until HR presses "Save Criteria to AI".
   // Saving creates a NEW rubric version on the server (v1.0 -> v1.1), so older
   // screenings still show which version they were scored against.
@@ -347,6 +362,10 @@ export default function HrWorkspacePage({
     if (!selectedJobId || isSuggesting || safeCriteria.length === 0) return;
     if (safeCriteria.length > 15) {
       setRubricPublishedNotice("Choose up to 15 criteria before publishing the rubric.");
+      return;
+    }
+    if (totalPoints !== 100 || safeCriteria.some(c => !Number.isInteger(Number(c.maxPoints)) || Number(c.maxPoints) < 1)) {
+      setRubricPublishedNotice("Every criterion needs positive whole-number marks, with a total of 100. Edit the marks or click Rebalance to 100.");
       return;
     }
     try {
@@ -394,6 +413,7 @@ export default function HrWorkspacePage({
     const jobRecord = safeJobs.find((j) => j.id === targetApplicant.jobId);
     const roleTitle = jobRecord?.title || rubrics[targetApplicant.jobId]?.jobTitle || targetApplicant.jobId;
 
+    setRbacNotice("");
     setIsScanningAi(true);
     try {
       const updated = await api.screenOne(targetApplicant.id);
@@ -408,7 +428,7 @@ export default function HrWorkspacePage({
   };
 
   const handleScanSingleCv = async () => {
-    if (applicantsForSelectedJob.length === 0 || publishedCriteria.length === 0) return;
+    if (applicantsForSelectedJob.length === 0 || publishedCriteria.length === 0 || publishedTotalPoints !== 100) return;
 
     const targetApplicant =
       applicantsForSelectedJob.find((a) => a.id === selectedApplicantId) ||
@@ -422,7 +442,7 @@ export default function HrWorkspacePage({
   // Screens every CV for the selected role on the server (one by one) and shows them ranked.
   // Ranking helps HR prioritise reading; it never shortlists or rejects anyone by itself.
   const handleScanAllCvsForRole = async () => {
-    if (applicantsForSelectedJob.length === 0 || publishedCriteria.length === 0) return;
+    if (applicantsForSelectedJob.length === 0 || publishedCriteria.length === 0 || publishedTotalPoints !== 100) return;
 
     setIsScanningAi(true);
     setAiSummaryResult(null);
@@ -532,7 +552,7 @@ export default function HrWorkspacePage({
     <section className="section-block" style={{ background: "#f8fafc", minHeight: "80vh" }}>
       <div className="container">
         {/* Greeting Header */}
-        <div
+        {activeTab !== "hr-pipeline" && <div
           style={{
             display: "flex",
             justifyContent: "space-between",
@@ -567,7 +587,7 @@ export default function HrWorkspacePage({
               year: "numeric",
             })}
           </div>
-        </div>
+        </div>}
 
         {/* 1. LIVE HR DASHBOARD */}
         {activeTab === "hr-dashboard" && (
@@ -650,6 +670,7 @@ export default function HrWorkspacePage({
             handleDeleteSubmittedRubric={handleDeleteSubmittedRubric}
             handlePublishRubricToAi={handlePublishRubricToAi}
             handleSuggestSkills={handleSuggestSkills}
+            handleRebalanceMarks={handleRebalanceMarks}
             handleSaveEditCriterion={handleSaveEditCriterion}
             handleStartEditCriterion={handleStartEditCriterion}
             jobOptions={jobOptions}
@@ -728,7 +749,10 @@ export default function HrWorkspacePage({
 
         {/* 6. HR PIPELINE TAB */}
         {activeTab === "hr-pipeline" && (
-          <PipelineTab applications={safeApplications} jobs={safeJobs} onMove={handleUpdateApplicationStatus} notice={rbacNotice} />
+          <PipelineTab applications={safeApplications} jobs={safeJobs} onMove={handleUpdateApplicationStatus}
+            onScan={runAiScreenForApplication} notice={rbacNotice}
+            onRefresh={async () => { const fresh = await api.listApplications(); setApplications(fresh); return fresh; }}
+            onProfile={(id, tab) => { handleOpenCandidateProfile(id); setProfileSubTab(tab); setActiveTab("hr-candidates"); }} />
         )}
       </div>
     </section>

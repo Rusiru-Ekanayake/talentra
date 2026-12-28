@@ -1,8 +1,8 @@
 import { pool } from "../db/pool.js";
-import { rubricSchema } from "./rubricController.js";
+import { rubricCriteriaSchema } from "./rubricController.js";
 import { createInterviewRubric } from "../services/interviewRubrics.js";
 
-export const interviewRubricSchema = rubricSchema.refine(
+export const interviewRubricSchema = rubricCriteriaSchema.refine(
   ({criteria}) => new Set(criteria.map(c=>c.name.toLowerCase())).size===criteria.length,
   "Criterion names must be unique"
 );

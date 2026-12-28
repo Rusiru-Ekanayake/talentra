@@ -14,6 +14,10 @@ async function loadRubricFor(jobId) {
     const e = new Error("Publish a rubric for this job before running AI screening");
     e.status = 409; e.expose = true; throw e;
   }
+  if (rubric.criteria.reduce((sum,c) => sum+c.maxPoints,0) !== 100) {
+    const e = new Error("Rebalance and publish the CV screening rubric so it totals exactly 100 marks");
+    e.status = 409; e.expose = true; throw e;
+  }
   return rubric;
 }
 

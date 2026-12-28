@@ -34,6 +34,7 @@ export default function ScreeningTab({
       </p>
 
       {!safeCriteria.length && <p role="status" className="step-desc">Publish the reviewed job skills in the Rubric Builder before running CV screening.</p>}
+      {safeCriteria.length > 0 && totalPoints !== 100 && <p role="status" className="step-desc">The published rubric must total 100 marks. Rebalance and publish it in the Rubric Builder before screening.</p>}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginBottom: 20 }}>
         <select
           value={selectedJobId}
@@ -75,7 +76,7 @@ export default function ScreeningTab({
           type="button"
           className="btn-red"
           onClick={handleScanSingleCv}
-          disabled={isScanningAi || safeCriteria.length === 0 || applicantsForSelectedJob.length === 0}
+          disabled={isScanningAi || safeCriteria.length === 0 || totalPoints !== 100 || applicantsForSelectedJob.length === 0}
         >
           <Sparkles size={16} />
           <span>{isScanningAi ? "AI Scanning..." : "Scan Selected CV"}</span>
@@ -85,7 +86,7 @@ export default function ScreeningTab({
           type="button"
           className="btn-outline-red"
           onClick={handleScanAllCvsForRole}
-          disabled={isScanningAi || safeCriteria.length === 0 || applicantsForSelectedJob.length === 0}
+          disabled={isScanningAi || safeCriteria.length === 0 || totalPoints !== 100 || applicantsForSelectedJob.length === 0}
         >
           <Users size={16} />
           <span>Scan All CVs ({applicantsForSelectedJob.length})</span>

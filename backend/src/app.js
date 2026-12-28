@@ -7,6 +7,7 @@ import { jobRoutes } from "./routes/jobRoutes.js";
 import { rubricRoutes } from "./routes/rubricRoutes.js";
 import { applicationRoutes } from "./routes/applicationRoutes.js";
 import { guestApplicationRoutes } from "./routes/guestApplicationRoutes.js";
+import {securityReviewRoutes} from "./routes/securityReviewRoutes.js";
 import { interviewRoutes } from "./routes/interviewRoutes.js";
 import { aiStatus } from "./controllers/screeningController.js";
 import { requireAuth } from "./middleware/auth.js";
@@ -32,6 +33,7 @@ app.use("/api/jobs", jobRoutes);
 app.use("/api/rubrics", rubricRoutes);
 app.use("/api/applications", applicationRoutes);
 app.use("/api/interviews", interviewRoutes);
+app.use("/api/security-flags",securityReviewRoutes);
 app.use("/api/guest-applications", guestApplicationRoutes);
 app.get("/api/ai/status", requireAuth, aiStatus);
 

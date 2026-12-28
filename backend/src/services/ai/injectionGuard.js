@@ -14,7 +14,20 @@ const SUSPICIOUS = [
   /<\/?\s*(system|assistant|instructions?)\s*>/i,
 ];
 
+const REASONS = [
+  "Instruction to ignore earlier instructions or prompts",
+  "Instruction to disregard the rubric or scoring criteria",
+  "Reference to a system or developer prompt",
+  "Instruction to adopt an AI assistant role",
+  "Instruction to award maximum marks",
+  "Instruction to assign a perfect score",
+  "Instruction-like system or assistant tags",
+];
+
 export function detectPromptInjection(text) {
-  const hits = SUSPICIOUS.filter((re) => re.test(text)).map((re) => re.source);
-  return { suspicious: hits.length > 0, patterns: hits };
+  const matches = SUSPICIOUS.flatMap((re, i) => {
+    const match = String(text || "").match(re);
+    return match ? [{ pattern: re.source, reason: REASONS[i], excerpt: match[0] }] : [];
+  });
+  return { suspicious: matches.length > 0, patterns: matches.map(m => m.pattern), matches };
 }

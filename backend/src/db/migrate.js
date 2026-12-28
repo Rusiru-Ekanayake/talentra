@@ -4,8 +4,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pool } from "./pool.js";
+import { backfillSecurityFlags } from "../services/securityReview.js";
 
 const INTERVIEW_WORKFLOW_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../database/interview_workflow.sql");
+const SECURITY_REVIEW_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../database/security_review.sql");
 const SCHEMA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../database/schema.sql");
 
 export async function createTablesIfMissing() {
@@ -47,4 +49,6 @@ async function ensureSprint1Tables(client = pool) {
     approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
   await client.query(await fs.readFile(INTERVIEW_WORKFLOW_FILE, "utf8"));
+  await client.query(await fs.readFile(SECURITY_REVIEW_FILE, "utf8"));
+  await backfillSecurityFlags(client);
 }

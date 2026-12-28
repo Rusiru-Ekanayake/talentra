@@ -36,13 +36,18 @@ export async function listRubrics(req, res) {
   res.json(await getActiveRubricsMap());
 }
 
-export const rubricSchema = z.object({
+export const rubricCriteriaSchema = z.object({
   criteria: z.array(z.object({
     name: z.string().trim().min(2).max(160),
     description: z.string().trim().max(1000).optional().default(""),
     maxPoints: z.coerce.number().int().min(1).max(100),
   })).min(1).max(15),
 });
+
+export const rubricSchema = rubricCriteriaSchema.refine(
+  ({criteria}) => criteria.reduce((sum,c) => sum+c.maxPoints,0) === 100,
+  {message:"CV screening rubric must total exactly 100 points",path:["criteria"]}
+);
 
 // Called by the "Save Criteria to AI" button: publishes a NEW rubric version.
 export async function publishRubric(req, res) {

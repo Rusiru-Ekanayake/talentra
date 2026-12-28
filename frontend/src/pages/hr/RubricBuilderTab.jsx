@@ -23,6 +23,7 @@ export default function RubricBuilderTab({
   handleDeleteSubmittedRubric,
   handlePublishRubricToAi,
   handleSuggestSkills,
+  handleRebalanceMarks,
   handleSaveEditCriterion,
   handleStartEditCriterion,
   jobOptions,
@@ -114,7 +115,7 @@ export default function RubricBuilderTab({
           className="btn-red"
           style={{ padding: "7px 14px", fontSize: 13 }}
           onClick={handlePublishRubricToAi}
-          disabled={isSuggesting || safeCriteria.length === 0 || safeCriteria.length > 15}
+          disabled={isSuggesting || safeCriteria.length === 0 || safeCriteria.length > 15 || totalPoints !== 100 || safeCriteria.some(c => !Number.isInteger(Number(c.maxPoints)) || Number(c.maxPoints) < 1)}
         >
           <Check size={15} />
           <span>Save Criteria to AI</span>
@@ -129,6 +130,10 @@ export default function RubricBuilderTab({
         disabled={isSuggesting || !selectedDescription.trim()}>
         {isSuggesting ? "Extracting skills with Qwen..." : safeCriteria.length ? "Regenerate skills from job description" : "Suggest job skills with AI"}
       </button>
+      {safeCriteria.length > 0 && (
+        <button type="button" className="view-role-btn" style={{margin:"0 0 14px 12px"}} onClick={handleRebalanceMarks} disabled={isSuggesting}>Rebalance to 100</button>
+      )}
+      {safeCriteria.length > 0 && totalPoints !== 100 && <p role="status" className="step-desc">Total must be exactly 100 marks before publishing. Edit the marks or use Rebalance to 100.</p>}
       {safeCriteria.length > 15 && <p role="status" className="step-desc">Keep up to 15 criteria to enable publication.</p>}
       {rubricPublishedNotice && (
         <div
@@ -151,7 +156,7 @@ export default function RubricBuilderTab({
         <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 13, marginBottom: 10 }}>
           <span>Criteria for {activeRubric.jobTitle}</span>
           <span style={{ color: totalPoints === 100 ? "#16a34a" : "#d90429" }}>
-            Total Points: {totalPoints}
+            Total Points: {totalPoints} / 100
           </span>
         </div>
 

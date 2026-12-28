@@ -113,7 +113,7 @@ test("rubric publication creates a new version",async t=>{
     if(sql.startsWith("INSERT INTO rubrics"))return {rows:[{id:3}]};return {rows:[]}
   },release(){}}));
   mockQuery(t,()=>({rows:[{...rubricRows[0],rubric_id:3,version:"v1.1"}]}));
-  const res=response();await publishRubric({params:{jobId:"test-job"},user:{id:1},body:{criteria:[{name:"JavaScript",description:"Essential",maxPoints:10}]}},res);
+  const res=response();await publishRubric({params:{jobId:"test-job"},user:{id:1},body:{criteria:[{name:"JavaScript",description:"Essential",maxPoints:100}]}},res);
   assert.equal(res.data.version,"v1.1");assert.equal(calls.find(([sql])=>sql.startsWith("INSERT INTO rubrics"))[1][1],"v1.1");
 });
 test("HR override checks the maximum mark and updates total",async t=>{
@@ -325,4 +325,23 @@ test("AI suggestions cannot be returned after the job description changes", asyn
   const res = response();
   await suggestSkills({params:{jobId:"hiii-1234"}},res);
   assert.equal(res.code,409);
+});
+
+test("AI skill endpoint requests model weights and returns a normalized rubric of exactly 100", async t => {
+  mockQuery(t, () => ({rows:[{description:"Windows and macOS.\nHelp desk experience (preferred)."}]}));
+  t.mock.method(globalThis,"fetch",async(_url,options)=>{
+    const body=JSON.parse(options.body);
+    assert.match(body.messages[0].content,/total 100/);
+    assert.equal(body.format.properties.essential.items.properties.weight.type,"number");
+    return new Response(JSON.stringify({message:{content:JSON.stringify({
+      essential:[{name:"Windows",weight:60},{name:"macOS",weight:40}],
+      desirable:[{name:"help desk experience",weight:20}]
+    })}}),{status:200});
+  });
+  const res=response();
+  await suggestSkills({params:{jobId:"hiii-1234"}},res);
+  assert.equal(res.code,200);
+  assert.equal(res.data.totalPoints,100);
+  assert.equal(res.data.defaultedWeights,0);
+  assert.deepEqual(Object.fromEntries(res.data.criteria.map(c=>[c.name,c.maxPoints])),{Windows:50,macOS:33,"help desk experience":17});
 });
