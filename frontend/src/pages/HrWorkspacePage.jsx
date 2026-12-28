@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { api } from "../services/api";
 import { toScreeningResult } from "./hr/hrHelpers";
+import { screeningStage, extractedSkills, countHiredThisMonth } from "./hr/recruitmentMetrics.js";
 import DashboardTab from "./hr/DashboardTab";
 import CandidateProfileView from "./hr/CandidateProfileView";
 import CandidatesTab from "./hr/CandidatesTab";
@@ -83,10 +84,7 @@ export default function HrWorkspacePage({
   const shortlistedCount = safeApplications.filter(
     (app) => ["shortlisted","interview","decision_pending"].includes(app.status)
   ).length;
-  const currentMonthPrefix = new Date().toISOString().slice(0, 7);
-  const hiredThisMonthCount = safeApplications.filter(
-    (app) => app.status === "hired" && app.appliedDate?.startsWith(currentMonthPrefix)
-  ).length;
+  const hiredThisMonthCount = countHiredThisMonth(safeApplications);
 
   // Swap one application in the list for the fresh copy the backend sent back
   const replaceApplication = (updated) =>
@@ -227,12 +225,20 @@ export default function HrWorkspacePage({
     if (!selectedJobId) return;
     try {
       const result = await api.suggestSkills(selectedJobId);
+      const seen = new Set();
       const criteria = [...result.essential.map(name=>({name,description:"Essential",maxPoints:10})),
-        ...result.desirable.map(name=>({name,description:"Desirable",maxPoints:5}))].slice(0,15)
-        .map((c,i)=>({...c,id:Date.now()+i}));
+        ...result.desirable.map(name=>({name,description:"Desirable",maxPoints:5}))]
+        .filter(c => {
+          const key = c.name.trim().toLowerCase();
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        }).map((c,i)=>({...c,id:Date.now()+i}));
       if (!criteria.length) {setRubricPublishedNotice("No job skills found in the description.");return;}
       setRubrics(prev=>({...prev,[selectedJobId]:{...activeRubric,criteria}}));
-      setRubricPublishedNotice("Review the suggested skills and marks, then save the CV screening rubric.");
+      setRubricPublishedNotice(criteria.length > 15
+        ? `Found ${criteria.length} skills. All are shown below. Keep up to 15 criteria before publishing the rubric.`
+        : "Review the suggested skills and marks, then save the CV screening rubric.");
     } catch (err) {setRubricPublishedNotice(err.message);}
   };
 
@@ -317,6 +323,10 @@ export default function HrWorkspacePage({
   // screenings still show which version they were scored against.
   const handlePublishRubricToAi = async () => {
     if (!selectedJobId || safeCriteria.length === 0) return;
+    if (safeCriteria.length > 15) {
+      setRubricPublishedNotice("Choose up to 15 criteria before publishing the rubric.");
+      return;
+    }
     try {
       const saved = await api.publishRubric(
         selectedJobId,
@@ -466,15 +476,19 @@ export default function HrWorkspacePage({
     ? "#d97706"
     : "#d90429";
 
-  // Extract skill tags from anonymised CV text
-  const extractedSkillTags = viewedCandidate
-    ? ["Python", "Java", "React", "Node.js", "SQL", "Linux", "Cybersecurity", "Networking", "REST APIs", "Testing", "Problem Solving", "Communication"].filter(
-        (kw) =>
-          (viewedCandidate.anonymisedCvText || viewedCandidate.cvText || "")
-            .toLowerCase()
-            .includes(kw.toLowerCase())
-      )
-    : [];
+  // Show the skills actually returned and checked by the screening backend.
+  const extractedSkillTags = extractedSkills(viewedCandidate);
+
+  const handleOverrideMark = async (applicationId, criterionId, points, reason) => {
+    if (currentUser?.role !== "hr") throw new Error("Only HR can override screening marks.");
+    const updated = await api.overrideMark(applicationId, criterionId, points, reason);
+    replaceApplication(updated);
+    setAiSummaryResult(prev => prev?.applicationId === applicationId
+      ? toScreeningResult(updated, prev.jobTitle) : prev);
+    setBatchAiResults(prev => prev.map(result => result.applicationId === applicationId
+      ? toScreeningResult(updated, result.jobTitle) : result)
+      .sort((a,b) => b.score - a.score));
+  };
 
   // Filtered candidates list for the Candidates directory tab
   const filteredApplications = safeApplications.filter((app) => {
@@ -485,7 +499,7 @@ export default function HrWorkspacePage({
       (jobObj?.title || app.jobId).toLowerCase().includes(candidateSearchQuery.toLowerCase());
 
     const matchesStatus =
-      candidateStatusFilter === "all" || app.status === candidateStatusFilter || (candidateStatusFilter==="interview" && app.status==="shortlisted");
+      candidateStatusFilter === "all" || screeningStage(app) === candidateStatusFilter || (candidateStatusFilter==="interview" && app.status==="shortlisted");
 
     return matchesSearch && matchesStatus;
   });
@@ -546,7 +560,9 @@ export default function HrWorkspacePage({
         {/* 2A. CANDIDATE ANONYMOUS MATCH PROFILE VIEW (WHEN "VIEW PROFILE" IS CLICKED) */}
         {activeTab === "hr-candidates" && viewedCandidate && (
           <CandidateProfileView
+            key={viewedCandidate.id}
             extractedSkillTags={extractedSkillTags}
+            handleOverrideMark={handleOverrideMark}
             handleSaveHrNote={handleSaveHrNote}
             handleUpdateApplicationStatus={handleUpdateApplicationStatus}
             hasBeenAiScreened={hasBeenAiScreened}

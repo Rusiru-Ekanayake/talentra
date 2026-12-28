@@ -1,6 +1,7 @@
 // Candidates directory: search/filter anonymised applicants, open a profile, shortlist or reject.
 // Part of the HR workspace (see ../HrWorkspacePage.jsx, which owns the state and passes it in as props).
 import React from "react";
+import { screeningStage } from "./recruitmentMetrics.js";
 import { UserCheck, Eye, XCircle } from "lucide-react";
 
 export default function CandidatesTab({
@@ -116,7 +117,7 @@ export default function CandidatesTab({
                 </div>
                 <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
                   CV: {app.candidateCode}_CV.pdf • Status:{" "}
-                  <strong style={{ textTransform: "capitalize" }}>{app.status==="decision_pending"?"Awaiting final decision":["interview","shortlisted"].includes(app.status)?"Shortlisted / Interview":app.status}</strong> • Applied:{" "}
+                  <strong style={{ textTransform: "capitalize" }}>{app.status==="decision_pending"?"Awaiting final decision":["interview","shortlisted"].includes(app.status)?"Shortlisted / Interview":screeningStage(app)}</strong> • Applied:{" "}
                   {app.appliedDate}
                   {typeof app.aiScore === "number" && (
                     <span style={{ color: "#d90429", fontWeight: 700 }}>

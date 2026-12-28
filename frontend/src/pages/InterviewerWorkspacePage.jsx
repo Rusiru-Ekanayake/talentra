@@ -70,9 +70,9 @@ export default function InterviewerWorkspacePage({currentUser,activeTab}) {
           {draft.length>0&&<div style={{display:"grid",gap:10}}>
             <small>{engine} — review before approval</small>
             {draft.map((q,i)=><label key={i}>{names[q.kind]} · {selected.question_criteria.find(c=>c.id===q.criterionId)?.name}
-              <textarea rows={2} maxLength={500} style={input} value={q.question} onChange={e=>setDraft(items=>items.map((item,j)=>i===j?{...item,question:e.target.value}:item))}/>
+              <textarea rows={2} style={input} value={q.question} onChange={e=>setDraft(items=>items.map((item,j)=>i===j?{...item,question:e.target.value}:item))}/>
             </label>)}
-            <button className="btn-red" disabled={busy||draft.some(q=>q.question.trim().length<5)} onClick={()=>run(async()=>{await api.approveCandidateQuestions(selected.id,draft);await load();setDraft([]);setNotice("Interview questions approved.")})}>Approve questions</button>
+            <button className="btn-red" disabled={busy||draft.some(q=>!q.question.trim())} onClick={()=>run(async()=>{await api.approveCandidateQuestions(selected.id,draft);await load();setDraft([]);setNotice("Interview questions approved.")})}>Approve questions</button>
           </div>}
           <h3>Approved questions</h3>
           {selected.questions.length?<ol style={{paddingLeft:22}}>{selected.questions.map((q,i)=><li key={i}><strong>{names[q.kind]}: </strong>{q.question}</li>)}</ol>:<p>No approved questions yet.</p>}

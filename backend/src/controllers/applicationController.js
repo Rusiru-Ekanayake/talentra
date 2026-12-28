@@ -27,6 +27,7 @@ export function toStaffApplication(row, screening, notes) {
     status: row.status,
     hasInterview: Boolean(row.has_interview),
     statusUpdatedAt: fmtDate(row.status_updated_at),
+    hiredAt: row.status === "hired" ? row.status_updated_at?.toISOString() || null : null,
     appliedDate: row.applied_at.toISOString().slice(0, 10),
     hrNotes: notes.map((n) => ({ id: n.id, author: n.username, text: n.text, timestamp: n.created_at.toLocaleString("en-GB") })),
     ...(screening && {

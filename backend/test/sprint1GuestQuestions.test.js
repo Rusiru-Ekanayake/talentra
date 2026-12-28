@@ -137,3 +137,24 @@ test("new private code is easy to type and accepts lowercase or omitted separato
   assert.equal(trackingSchema.safeParse({candidateCode:row.candidate_code,trackingCode:privateCode}).success,true);
   assert.equal(trackingSchema.safeParse({candidateCode:row.candidate_code,trackingCode:"123456"}).success,false);
 });
+
+test("long candidate question packs can be generated and approved without size-based fallback", async t => {
+  const questions = [
+    {criterionId:1, kind:"claim", question:"Describe how Python generators work. " + "Explain how you would validate an example against its requirements. ".repeat(10)},
+    {criterionId:1, kind:"experience", question:"Describe a project in which you used Python and how you checked the results."},
+    ...Array.from({length:31}, (_, i) => ({criterionId:2, kind:"gap", question:`For Docker scenario ${i+1}, explain how you would build and validate a container.`}))
+  ];
+  assert.ok(questions.length > 30);
+  assert.ok(questions[0].question.length > 500);
+  t.mock.method(pool, "query", async (sql,args) => contextRows(sql,args));
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({message:{content:JSON.stringify({questions})}}), {status:200}));
+  const generated = response();
+  await generateCandidateQuestions({params:{id:"4"}, user:{id:7}}, generated);
+  assert.match(generated.data.engine, /Ollama/);
+  assert.equal(generated.data.questions.length, questions.length);
+  assert.ok(generated.data.questions[0].question.length > 500);
+  const approved = response();
+  await approveCandidateQuestions({params:{id:"4"}, user:{id:7}, body:candidateQuestionsSchema.parse({questions:generated.data.questions})}, approved);
+  assert.equal(approved.code, 200);
+  assert.equal(approved.data.questions.length, questions.length);
+});

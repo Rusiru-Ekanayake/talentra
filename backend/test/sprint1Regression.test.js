@@ -223,3 +223,37 @@ test("manager can record a final decision with a completed scorecard",async t=>{
   assert.ok(calls.some(([sql])=>sql.startsWith("INSERT INTO notifications")));
   assert.ok(calls.some(([sql])=>sql==="COMMIT"));
 });
+
+test("skill extraction accepts more than ten skills per group without falling back", async t => {
+  const essential = Array.from({length: 14}, (_, i) => `Required skill ${i + 1}`);
+  const desirable = Array.from({length: 13}, (_, i) => `Desirable skill ${i + 1}`);
+  essential.push("A detailed technical skill description ".repeat(5).trim());
+  mockQuery(t, () => ({ rows: [{ title: "Developer", description: [...essential, ...desirable].join("; ") }] }));
+  mockOllama(t, { essential, desirable });
+  const res = response();
+  await suggestSkills({ params: { jobId: "test-job" } }, res);
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.data.essential, essential);
+  assert.deepEqual(res.data.desirable, desirable);
+  assert.match(res.data.engine, /Ollama/);
+});
+
+test("feedback summary accepts a valid response longer than 1200 characters", async t => {
+  const summary = "Detailed feedback about the saved scorecard. ".repeat(35).trim();
+  assert.ok(summary.length > 1200);
+  mockQuery(t, sql => ({ rows: sql.includes("FROM scorecards")
+    ? [{ratings:[{criterionId:10,points:8}],comments:"Detailed feedback",recommendation:"yes",rubric_id:2}]
+    : [{id:10,name:"JavaScript",max_points:10}] }));
+  mockOllama(t, {summary});
+  const res = response();
+  await feedbackSummary({params:{id:"1"}}, res);
+  assert.equal(res.data.summary, summary);
+  assert.match(res.data.engine, /Ollama/);
+});
+
+test("staff application reports the hiring date separately from the application date", () => {
+  const hired = toStaffApplication({...fixture, status:"hired", status_updated_at:new Date("2026-12-19T10:00:00Z"), applied_at:new Date("2026-11-09T10:00:00Z")}, null, []);
+  assert.equal(hired.hiredAt,"2026-12-19T10:00:00.000Z");
+  assert.equal(hired.appliedDate,"2026-11-09");
+  assert.equal(toStaffApplication(fixture,null,[]).hiredAt,null);
+});

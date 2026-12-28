@@ -105,7 +105,7 @@ export default function RubricBuilderTab({
           className="btn-red"
           style={{ padding: "7px 14px", fontSize: 13 }}
           onClick={handlePublishRubricToAi}
-          disabled={safeCriteria.length === 0}
+          disabled={safeCriteria.length === 0 || safeCriteria.length > 15}
         >
           <Check size={15} />
           <span>Save Criteria to AI</span>
@@ -113,6 +113,7 @@ export default function RubricBuilderTab({
       </div>
 
       <button type="button" className="view-role-btn" style={{marginBottom:14}} onClick={handleSuggestSkills}>Suggest job skills with AI</button>
+      {safeCriteria.length > 15 && <p role="status" className="step-desc">Keep up to 15 criteria to enable publication.</p>}
       {rubricPublishedNotice && (
         <div
           style={{

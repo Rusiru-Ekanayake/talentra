@@ -1,4 +1,5 @@
 import React from "react";
+import { screeningStage } from "./recruitmentMetrics.js";
 
 const STAGES = [
   {label:"Applied",values:["applied"]},{label:"Screened",values:["screened"]},
@@ -12,7 +13,7 @@ export default function PipelineTab({ applications = [], jobs = [], onMove, noti
     {notice && <p role="status" className="step-desc">{notice}</p>}
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 12 }}>
       {STAGES.map(stage => {
-        const apps=applications.filter(a=>stage.values.includes(a.status));
+        const apps=applications.filter(a=>stage.values.includes(screeningStage(a)));
         return <section key={stage.label} style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 12 }}>
           <h3>{stage.label} ({apps.length})</h3>
           {apps.map(a => <div key={a.id} style={{ borderTop: "1px solid #e2e8f0", padding: "12px 0" }}>

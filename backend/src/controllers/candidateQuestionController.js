@@ -43,7 +43,8 @@ export async function generateCandidateQuestions(req,res){
     questions=output.questions.map(q=>({...q,question:clean(q.question,interview.candidate_name||"")}));
     if(!validateCandidateQuestions(questions,criteria)||questions.some(q=>containsDirectIdentifiers(q.question)))throw new Error("Ungrounded or incomplete question pack");
     engine=MODEL_LABEL;
-  }catch{
+  }catch(err){
+    console.error("[AI Interview Questions] Qwen failed:", err.message);
     questions=fallbackCandidateQuestions(criteria);engine="Evidence-based question template fallback";
   }
   res.json({questions,engine});

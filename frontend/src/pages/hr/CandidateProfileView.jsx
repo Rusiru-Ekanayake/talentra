@@ -1,11 +1,13 @@
 // Anonymous candidate profile: match score, AI summary, score breakdown, 'Why This Score?' evidence, HR notes and the decision bar.
 // Part of the HR workspace (see ../HrWorkspacePage.jsx, which owns the state and passes it in as props).
-import React from "react";
+import React, { useState } from "react";
 import { Users, CheckCircle2, Sparkles, UserCheck, X, ShieldCheck, ArrowLeft, Bookmark, XCircle, ArrowRight, FileText, Search, BarChart3, Clock } from "lucide-react";
 import { EvidenceBadge } from "./hrHelpers";
+import { screeningStage } from "./recruitmentMetrics.js";
 
 export default function CandidateProfileView({
   extractedSkillTags,
+  handleOverrideMark,
   handleSaveHrNote,
   handleUpdateApplicationStatus,
   hasBeenAiScreened,
@@ -31,6 +33,8 @@ export default function CandidateProfileView({
   viewedJobObj,
   viewedRubric,
 }) {
+  const [overrideCriterionId, setOverrideCriterionId] = useState(null);
+  const actualStage = screeningStage(viewedCandidate);
   return (
     <div style={{ display: "grid", gap: 18 }}>
       {/* Top Back Link */}
@@ -119,7 +123,7 @@ export default function CandidateProfileView({
                   fontWeight: 700,
                 }}
               >
-                {hasBeenAiScreened ? "AI Screened" : "Awaiting AI Scan"}
+                {hasBeenAiScreened ? (viewedCandidate.aiEngine === "Keyword fallback" ? "Fallback Screened" : "AI Screened") : "Awaiting AI Scan"}
               </span>
             </div>
 
@@ -285,7 +289,7 @@ export default function CandidateProfileView({
                   }}
                 >
                   <CheckCircle2 size={13} />
-                  <span>{hasBeenAiScreened ? "Verified" : "Not Screened"}</span>
+                  <span>{hasBeenAiScreened ? (viewedCandidate.aiEngine || "Screened") : "Not Screened"}</span>
                 </span>
               </div>
 
@@ -518,22 +522,44 @@ export default function CandidateProfileView({
                   <th style={{ padding: 10, borderBottom: "1px solid #e2e8f0" }}>Awarded</th>
                   <th style={{ padding: 10, borderBottom: "1px solid #e2e8f0" }}>Max Points</th>
                   <th style={{ padding: 10, borderBottom: "1px solid #e2e8f0" }}>AI Evidence</th>
+                  <th style={{ padding: 10, borderBottom: "1px solid #e2e8f0" }}>HR Review</th>
                 </tr>
               </thead>
               <tbody>
                 {profileBreakdown.map((row) => (
-                  <tr key={row.criterionName}>
+                  <tr key={row.criterionId ?? row.criterionName}>
                     <td style={{ padding: 10, borderBottom: "1px solid #f1f5f9", fontWeight: 700 }}>
                       {row.criterionName}
                     </td>
                     <td style={{ padding: 10, borderBottom: "1px solid #f1f5f9", color: "#d90429", fontWeight: 700 }}>
                       {row.awarded} pts
+                      {row.hrOverride != null && <div style={{ fontSize: 11, color: "#475569" }}>HR adjusted · AI: {row.aiAwarded} pts</div>}
                     </td>
                     <td style={{ padding: 10, borderBottom: "1px solid #f1f5f9" }}>
                       {row.maxPoints} pts
                     </td>
                     <td style={{ padding: 10, borderBottom: "1px solid #f1f5f9", color: "#475569" }}>
-                      {row.evidence}
+                      {row.evidence || "No supporting evidence found."}
+                      <EvidenceBadge status={row.evidenceStatus} />
+                    </td>
+                    <td style={{ padding: 10, borderBottom: "1px solid #f1f5f9", minWidth: 160 }}>
+                      {hasBeenAiScreened && row.criterionId != null && (
+                        overrideCriterionId === row.criterionId ? (
+                          <MarkOverrideForm
+                            key={row.criterionId}
+                            row={row}
+                            disabled={isScanningAi}
+                            onSave={(points, reason) => handleOverrideMark(viewedCandidate.id, row.criterionId, points, reason)}
+                            onClose={() => setOverrideCriterionId(null)}
+                          />
+                        ) : (
+                          <button type="button" className="view-role-btn"
+                            disabled={isScanningAi || overrideCriterionId !== null}
+                            onClick={() => setOverrideCriterionId(row.criterionId)}>
+                            {row.hrOverride == null ? "Override mark" : "Edit override"}
+                          </button>
+                        )
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -578,9 +604,9 @@ export default function CandidateProfileView({
               <span>
                 <strong>Current Stage:</strong>{" "}
                 <span style={{ textTransform: "capitalize", fontWeight: 700 }}>
-                  {viewedCandidate.status}
+                  {actualStage}
                 </span>
-                {viewedCandidate.statusUpdatedAt ? ` (Updated ${viewedCandidate.statusUpdatedAt})` : ""}
+                {actualStage === viewedCandidate.status && viewedCandidate.statusUpdatedAt ? ` (Updated ${viewedCandidate.statusUpdatedAt})` : ""}
               </span>
             </div>
           </div>
@@ -762,9 +788,9 @@ export default function CandidateProfileView({
           >
             <CheckCircle2 size={14} />
             <span>
-              {viewedCandidate.status === "applied"
+              {actualStage === "applied"
                 ? "Ready for Review"
-                : viewedCandidate.status==="decision_pending"?"Awaiting final decision":viewedCandidate.status==="interview"?"Shortlisted / Interview":viewedCandidate.status}
+                : actualStage==="decision_pending"?"Awaiting final decision":actualStage==="interview"?"Shortlisted / Interview":actualStage}
             </span>
           </span>
         </div>
@@ -781,5 +807,54 @@ export default function CandidateProfileView({
         </div>
       </div>
     </div>
+  );
+}
+
+// A human correction is distinct from the original AI mark and always has an audit reason.
+function MarkOverrideForm({ row, disabled, onSave, onClose }) {
+  const [points, setPoints] = useState(String(row.awarded));
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const validReason = reason.trim().length >= 3 && reason.trim().length <= 500;
+  const validPoints = points.trim() !== "" && Number.isInteger(Number(points)) &&
+    Number(points) >= 0 && Number(points) <= row.maxPoints;
+  const save = async (restore = false) => {
+    if (saving || disabled || !validReason || (!restore && !validPoints)) return;
+    setError("");
+    setSaving(true);
+    try {
+      await onSave(restore ? null : Number(points), reason.trim());
+      onClose();
+    } catch (err) {
+      setError(err.message || "Unable to save mark.");
+      setSaving(false);
+    }
+  };
+  const inputStyle = { display: "block", width: "100%", boxSizing: "border-box", padding: 6,
+    borderRadius: 6, border: "1px solid #cbd5e1", marginTop: 4 };
+  return (
+    <form onSubmit={e => { e.preventDefault(); save(); }} style={{ display: "grid", gap: 8, minWidth: 160 }}>
+      <label>
+        Corrected mark (0–{row.maxPoints})
+        <input type="number" min={0} max={row.maxPoints} step={1} required
+          value={points} disabled={saving || disabled}
+          onChange={e => setPoints(e.target.value)} style={inputStyle} />
+      </label>
+      <label>
+        Reason for correction
+        <textarea required minLength={3} maxLength={500} rows={3} value={reason}
+          disabled={saving || disabled} onChange={e => setReason(e.target.value)} style={inputStyle} />
+      </label>
+      {error && <span role="alert" style={{ color: "#b91c1c" }}>{error}</span>}
+      <button className="btn-red" type="submit" disabled={saving || disabled || !validReason || !validPoints}>
+        {saving ? "Saving..." : "Save mark"}
+      </button>
+      {row.hrOverride != null && (
+        <button className="view-role-btn" type="button" disabled={saving || disabled || !validReason}
+          onClick={() => save(true)}>Restore AI mark</button>
+      )}
+      <button className="view-role-btn" type="button" disabled={saving} onClick={onClose}>Cancel</button>
+    </form>
   );
 }
