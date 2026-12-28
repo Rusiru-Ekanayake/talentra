@@ -257,3 +257,72 @@ test("staff application reports the hiring date separately from the application 
   assert.equal(hired.appliedDate,"2026-11-09");
   assert.equal(toStaffApplication(fixture,null,[]).hiredAt,null);
 });
+
+test("IT Support job extracts grounded must-have and nice-to-have skills from the exact saved description", async t => {
+  const description = `**Role Summary**
+We are looking for a reliable IT Support Specialist to keep our daily operations running smoothly by troubleshooting hardware, software, and network issues for our team.
+
+**Key Responsibilities**
+
+- Diagnose and resolve employee technical issues via phone, email, and in person.
+- Set up, configure, and maintain laptops, desktops, and office software.
+- Manage user accounts, system permissions, and basic network security.
+
+**Requirements**
+
+- Basic knowledge of Windows, macOS, and standard office applications.
+- Strong problem-solving and communication skills.
+- 1+ year of help desk or IT support experience (preferred).`;
+  mockQuery(t, (sql, args) => {
+    assert.match(sql, /SELECT description FROM jobs/);
+    assert.deepEqual(args, ["hiii-1234"]);
+    return {rows:[{description, title:"hiii"}]};
+  });
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.deepEqual(JSON.parse(body.messages[1].content), {description});
+    assert.match(body.messages[0].content, /preferred/);
+    return new Response(JSON.stringify({message:{content:JSON.stringify({
+      essential:["troubleshooting hardware","software","network issues","Windows","macOS","user accounts","system permissions","basic network security","problem-solving","communication skills","1+ year of help desk or IT support experience","Core Role Competencies","AWS","hiii"],
+      desirable:[]
+    })}}),{status:200});
+  });
+  const res = response();
+  await suggestSkills({params:{jobId:"hiii-1234"}}, res);
+  assert.equal(res.code, 200);
+  assert.equal(res.data.omitted, 3);
+  assert.deepEqual(res.data.desirable, ["1+ year of help desk or IT support experience"]);
+  assert.ok(res.data.essential.includes("Windows"));
+  assert.ok(res.data.essential.includes("basic network security"));
+  assert.doesNotMatch(JSON.stringify(res.data), /Core Role Competencies|AWS|hiii/);
+  assert.match(res.data.engine, /Ollama/);
+});
+
+test("new vacancy has an empty rubric, never placeholder scoring criteria", async t => {
+  const {createJob} = await import("../src/controllers/jobController.js");
+  const calls = [];
+  const job = {title:"hiii", department:"IT", location:"Colombo", type:"Full-time", description:"Windows support"};
+  t.mock.method(pool, "connect", async () => ({
+    query: async (sql, params) => {
+      calls.push([sql,params]);
+      return {rows:sql.includes("INSERT INTO jobs") ? [{...job,id:params[0],created_at:new Date()}] : []};
+    },
+    release(){}
+  }));
+  mockQuery(t, () => ({rows:[]}));
+  const res = response();
+  await createJob({body:job,user:{id:1}},res);
+  assert.equal(res.code,201);
+  assert.ok(calls.some(([sql]) => sql.includes("INSERT INTO rubrics")));
+  assert.ok(!calls.some(([sql]) => sql.includes("INSERT INTO rubric_criteria")));
+  assert.equal(res.data.description,job.description);
+});
+
+test("AI suggestions cannot be returned after the job description changes", async t => {
+  let calls = 0;
+  mockQuery(t, () => ({rows:[{description:++calls === 1 ? "Windows" : "Linux"}]}));
+  mockOllama(t, {essential:["Windows"],desirable:[]});
+  const res = response();
+  await suggestSkills({params:{jobId:"hiii-1234"}},res);
+  assert.equal(res.code,409);
+});

@@ -35,3 +35,9 @@ test("evidence verifier: real quote verified, invented quote needs review, empty
   assert.equal(verifyEvidence("Led a team of 20 Kubernetes engineers at Google", cv), "needs_review");
   assert.equal(verifyEvidence("", cv), "not_found");
 });
+
+test("evidence verification rejects rearranged or invented CV quotations", () => {
+  const cv = "Supported Windows desktops. Configured office software.";
+  assert.equal(verifyEvidence("Configured Windows office software desktops", cv), "needs_review");
+  assert.equal(verifyEvidence("Supported Windows\n desktops.", cv), "verified");
+});

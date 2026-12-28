@@ -14,7 +14,7 @@ export const jobSchema = z.object({
   department: z.string().trim().max(80).default("General"),
   location: z.string().trim().max(80).default("Colombo, Sri Lanka"),
   type: z.enum(["Full-time", "Part-time", "Contract", "Internship"]).default("Full-time"),
-  description: z.string().trim().max(5000).default(""),
+  description: z.string().trim().min(1).max(5000),
 });
 
 export async function listJobs(req, res) {
@@ -35,15 +35,10 @@ export async function createJob(req, res) {
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
       [id, j.title, j.department || "General", j.location, j.type, j.description, req.user.id]
     );
-    // Every new job starts with a simple 2-criterion draft rubric that HR then edits
-    const r = await client.query(
-      "INSERT INTO rubrics (job_id, version, is_published, created_by) VALUES ($1,'v1.0',FALSE,$2) RETURNING id",
-      [id, req.user.id]
-    );
+    // Start with an empty draft. Job-specific criteria come from Qwen and HR review.
     await client.query(
-      `INSERT INTO rubric_criteria (rubric_id, name, max_points, position)
-       VALUES ($1,'Core Role Competencies',50,0), ($1,'Problem Solving & Communication',50,1)`,
-      [r.rows[0].id]
+      "INSERT INTO rubrics (job_id, version, is_published, created_by) VALUES ($1,'v1.0',FALSE,$2)",
+      [id, req.user.id]
     );
     await client.query("COMMIT");
     await recordAudit({ actorId: req.user.id, action: "job.created", entityType: "job", entityId: id });

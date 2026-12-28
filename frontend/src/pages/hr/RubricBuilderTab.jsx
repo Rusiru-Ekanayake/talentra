@@ -3,9 +3,18 @@
 import React from "react";
 import { Plus, Trash2, Pencil, Save, X, Check, ShieldCheck } from "lucide-react";
 import { formatTime } from "./hrHelpers";
+import { skillCategory } from "./jobSkillDraft.js";
 
 export default function RubricBuilderTab({
   activeRubric,
+  publishedCriteria,
+  publishedTotalPoints,
+  selectedDescription,
+  isSuggesting,
+  newCriterionCategory,
+  setNewCriterionCategory,
+  editCriterionCategory,
+  setEditCriterionCategory,
   editCriterionName,
   editCriterionPoints,
   editingCriterionId,
@@ -50,7 +59,7 @@ export default function RubricBuilderTab({
             CV Screening Rubric
           </h2>
           <p className="step-desc">
-            Add, edit, or remove criteria below and save them so qwen3:4b can find CV evidence and the backend can calculate scores.
+            Review must-have and nice-to-have skills extracted from the saved job description. Edit the criteria and marks before publishing them for CV screening.
           </p>
         </div>
 
@@ -96,7 +105,7 @@ export default function RubricBuilderTab({
           <ShieldCheck size={20} color="#d90429" />
           <span style={{ fontSize: 13, fontWeight: 600 }}>
             {activeRubric.isPublishedToAi
-              ? `Active in AI Screening: ${safeCriteria.length} criteria (${totalPoints} pts) saved for ${activeRubric.jobTitle}`
+              ? `Active in AI Screening: ${publishedCriteria.length} criteria (${publishedTotalPoints} pts) saved for ${activeRubric.jobTitle}`
               : `Save the ${safeCriteria.length} criteria below so AI can scan CVs for ${activeRubric.jobTitle}`}
           </span>
         </div>
@@ -105,14 +114,21 @@ export default function RubricBuilderTab({
           className="btn-red"
           style={{ padding: "7px 14px", fontSize: 13 }}
           onClick={handlePublishRubricToAi}
-          disabled={safeCriteria.length === 0 || safeCriteria.length > 15}
+          disabled={isSuggesting || safeCriteria.length === 0 || safeCriteria.length > 15}
         >
           <Check size={15} />
           <span>Save Criteria to AI</span>
         </button>
       </div>
 
-      <button type="button" className="view-role-btn" style={{marginBottom:14}} onClick={handleSuggestSkills}>Suggest job skills with AI</button>
+      <details style={{marginBottom:12, color:"#475569", fontSize:13}}>
+        <summary>Saved job description</summary>
+        <div style={{whiteSpace:"pre-wrap", overflowWrap:"anywhere", padding:12, background:"#f8fafc", borderRadius:8}}>{selectedDescription || "No description saved. Add one in Manage Job Openings."}</div>
+      </details>
+      <button type="button" className="view-role-btn" style={{marginBottom:14}} onClick={handleSuggestSkills}
+        disabled={isSuggesting || !selectedDescription.trim()}>
+        {isSuggesting ? "Extracting skills with Qwen..." : safeCriteria.length ? "Regenerate skills from job description" : "Suggest job skills with AI"}
+      </button>
       {safeCriteria.length > 15 && <p role="status" className="step-desc">Keep up to 15 criteria to enable publication.</p>}
       {rubricPublishedNotice && (
         <div
@@ -139,7 +155,13 @@ export default function RubricBuilderTab({
           </span>
         </div>
 
-        {safeCriteria.map((c) => {
+        {!safeCriteria.length && !isSuggesting && <p className="step-desc">No criteria yet. Generate skills from the description or add them manually.</p>}
+        {["Must-have", "Nice-to-have"].map(category => {
+          const items = safeCriteria.filter(c => skillCategory(c.description) === category);
+          if (!items.length) return null;
+          return <div key={category} style={{marginBottom:14}}>
+          <h3 style={{fontSize:14, margin:"8px 0", color:"#334155"}}>{category} ({items.length})</h3>
+          {items.map((c) => {
           const isEditingCriterion = editingCriterionId === c.id;
           return (
             <div
@@ -163,11 +185,16 @@ export default function RubricBuilderTab({
                     <input
                       type="text"
                       value={editCriterionName}
+                      disabled={isSuggesting}
                       onChange={(e) => setEditCriterionName(e.target.value)}
                       style={{ flex: 1, minWidth: 180, padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1" }}
                     />
+                    <select aria-label="Skill category" value={editCriterionCategory} disabled={isSuggesting} onChange={e => setEditCriterionCategory(e.target.value)}>
+                      <option>Must-have</option><option>Nice-to-have</option>
+                    </select>
                     <input
                       type="number"
+                      disabled={isSuggesting}
                       min="1"
                       max="100"
                       value={editCriterionPoints}
@@ -180,6 +207,7 @@ export default function RubricBuilderTab({
                       type="button"
                       className="btn-red"
                       style={{ padding: "5px 10px", fontSize: 12 }}
+                      disabled={isSuggesting}
                       onClick={() => handleSaveEditCriterion(c.id)}
                     >
                       <Save size={13} />
@@ -214,6 +242,7 @@ export default function RubricBuilderTab({
                     </span>
                     <button
                       type="button"
+                      disabled={isSuggesting}
                       onClick={() => handleStartEditCriterion(c)}
                       style={{ background: "none", border: "none", cursor: "pointer", color: "#475569" }}
                       title="Edit criterion"
@@ -222,6 +251,7 @@ export default function RubricBuilderTab({
                     </button>
                     <button
                       type="button"
+                      disabled={isSuggesting}
                       onClick={() => handleDeleteCriterion(c.id)}
                       style={{ background: "none", border: "none", cursor: "pointer", color: "#64748b" }}
                       title="Delete criterion"
@@ -234,6 +264,8 @@ export default function RubricBuilderTab({
             </div>
           );
         })}
+          </div>;
+        })}
       </div>
 
       <form onSubmit={handleAddCriterion} style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -241,18 +273,23 @@ export default function RubricBuilderTab({
           type="text"
           placeholder="Add new rubric criterion..."
           value={newCriterionName}
+          disabled={isSuggesting}
           onChange={(e) => setNewCriterionName(e.target.value)}
           style={{ flex: 1, minWidth: 220, padding: "8px 12px", borderRadius: 8, border: "1px solid #cbd5e1" }}
         />
+        <select aria-label="New skill category" value={newCriterionCategory} disabled={isSuggesting} onChange={e => setNewCriterionCategory(e.target.value)}>
+          <option>Must-have</option><option>Nice-to-have</option>
+        </select>
         <input
           type="number"
+          disabled={isSuggesting}
           min="1"
           max="100"
           value={newCriterionPoints}
           onChange={(e) => setNewCriterionPoints(e.target.value)}
           style={{ width: 90, padding: "8px 12px", borderRadius: 8, border: "1px solid #cbd5e1" }}
         />
-        <button type="submit" className="btn-red">
+        <button type="submit" className="btn-red" disabled={isSuggesting}>
           <Plus size={16} />
           <span>Add Criterion</span>
         </button>
@@ -284,7 +321,7 @@ export default function RubricBuilderTab({
             </div>
             <div style={{ fontSize: 12, color: "#64748b" }}>
               {activeRubric.isPublishedToAi
-                ? `Submitted at ${formatTime(activeRubric.publishedAt)} • ${safeCriteria.length} criteria • ${totalPoints} total pts`
+                ? `Submitted at ${formatTime(activeRubric.publishedAt)} • ${publishedCriteria.length} criteria • ${publishedTotalPoints} total pts`
                 : "Not currently submitted to AI. Click 'Save Criteria to AI' above to submit."}
             </div>
           </div>
@@ -304,7 +341,7 @@ export default function RubricBuilderTab({
 
         {activeRubric.isPublishedToAi ? (
           <div style={{ display: "grid", gap: 6 }}>
-            {safeCriteria.map((c, idx) => (
+            {publishedCriteria.map((c, idx) => (
               <div
                 key={c.id}
                 style={{
@@ -317,7 +354,7 @@ export default function RubricBuilderTab({
                 }}
               >
                 <span>
-                  <strong>{idx + 1}.</strong> {c.name}
+                  <strong>{idx + 1}.</strong> {c.name} · {skillCategory(c.description)}
                 </span>
                 <span style={{ fontWeight: 700 }}>{c.maxPoints} pts</span>
               </div>

@@ -29,10 +29,11 @@ export default function ScreeningTab({
         AI Blind CV Screening &amp; Rubric Score
       </h2>
       <p className="step-desc" style={{ marginBottom: 16 }}>
-        Candidates are strictly anonymised by Candidate ID. AI anonymises CV content, evaluates against{" "}
+        Candidates are shown by anonymous Candidate ID. The backend anonymises CV content, and AI extracts evidence against the published{" "}
         <strong>{activeRubric.jobTitle}</strong> criteria ({safeCriteria.length} criteria, {totalPoints} pts), and generates a summary.
       </p>
 
+      {!safeCriteria.length && <p role="status" className="step-desc">Publish the reviewed job skills in the Rubric Builder before running CV screening.</p>}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginBottom: 20 }}>
         <select
           value={selectedJobId}

@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { api } from "../services/api";
 import { toScreeningResult } from "./hr/hrHelpers";
 import { screeningStage, extractedSkills, countHiredThisMonth } from "./hr/recruitmentMetrics.js";
+import { isStarterRubric, suggestedCriteria, skillCategory } from "./hr/jobSkillDraft.js";
 import DashboardTab from "./hr/DashboardTab";
 import CandidateProfileView from "./hr/CandidateProfileView";
 import CandidatesTab from "./hr/CandidatesTab";
@@ -37,8 +38,20 @@ export default function HrWorkspacePage({
   const [selectedJobId, setSelectedJobId] = useState(
     jobOptions[0]?.id || "software-engineer"
   );
+  useEffect(() => {
+    if (jobOptions.length && !jobOptions.some(job => job.id === selectedJobId)) {
+      setSelectedJobId(jobOptions[0].id);
+    }
+  }, [jobOptions, selectedJobId]);
   const [newCriterionName, setNewCriterionName] = useState("");
   const [newCriterionPoints, setNewCriterionPoints] = useState(10);
+  const [newCriterionCategory, setNewCriterionCategory] = useState("Must-have");
+  const [editCriterionCategory, setEditCriterionCategory] = useState("Must-have");
+  const [rubricDrafts, setRubricDrafts] = useState({});
+  const [suggestingJobs, setSuggestingJobs] = useState({});
+  const [suggestionNotices, setSuggestionNotices] = useState({});
+  const attemptedSuggestions = useRef(new Set());
+  const pendingSuggestions = useRef(new Set());
   const [rubricPublishedNotice, setRubricPublishedNotice] = useState("");
   const [selectedApplicantId, setSelectedApplicantId] = useState("");
   const [aiSummaryResult, setAiSummaryResult] = useState(null);
@@ -139,24 +152,32 @@ export default function HrWorkspacePage({
     return true;
   };
 
-  // Create a vacancy in PostgreSQL. The backend also creates its starter (draft) rubric.
+  // Create a vacancy and open its blank rubric for automatic AI suggestions.
   const handleCreateJob = async (e) => {
     e.preventDefault();
     if (!ensureHrPermission() || !newJobTitle.trim()) return;
+    if (!newJobDescription.trim()) {
+      setRbacNotice("Enter the job description so AI can extract the role's skills.");
+      return;
+    }
     try {
       const createdJob = await api.createJob({
         title: newJobTitle.trim(),
         department: newJobDepartment.trim() || "General",
         location: newJobLocation.trim() || "Colombo, Sri Lanka",
         type: newJobType,
-        description:
-          newJobDescription.trim() ||
-          "Role responsibilities and evaluation criteria to be defined by HR.",
+        description: newJobDescription.trim(),
       });
       setJobs((prev) => [createdJob, ...prev]);
-      setRubrics(await api.listRubrics()); // pick up the new job's starter rubric
+      setRubrics(prev => ({...prev, [createdJob.id]: {
+        jobTitle: createdJob.title, department: createdJob.department,
+        version: "v1.0", isPublishedToAi: false, criteria: [],
+      }}));
       setNewJobTitle("");
       setNewJobDescription("");
+      setSelectedJobId(createdJob.id);
+      setRubricPublishedNotice("");
+      setActiveTab("hr-rubric");
     } catch (err) {
       setRbacNotice(err.message);
     }
@@ -185,6 +206,10 @@ export default function HrWorkspacePage({
         description: editJobDraft.description,
       });
       setJobs((prev) => prev.map((job) => (job.id === jobId ? saved : job)));
+      if (saved.description !== safeJobs.find(j => j.id === jobId)?.description) {
+        attemptedSuggestions.current.delete(jobId);
+        setSuggestionNotices(prev => ({...prev, [jobId]: "Description updated. Generate skills again to review the revised requirements."}));
+      }
       setEditingJobId(null);
     } catch (err) {
       setRbacNotice(err.message);
@@ -215,54 +240,63 @@ export default function HrWorkspacePage({
     criteria: [],
   };
 
-  const safeCriteria = Array.isArray(activeRubric.criteria) ? activeRubric.criteria : [];
-  const totalPoints = safeCriteria.reduce(
-    (acc, item) => acc + Number(item.maxPoints || 0),
-    0
-  );
+  const storedCriteria = isStarterRubric(activeRubric) ? [] : (activeRubric.criteria || []);
+  const safeCriteria = rubricDrafts[selectedJobId] ?? storedCriteria;
+  const publishedCriteria = activeRubric.isPublishedToAi ? storedCriteria : [];
+  const totalPoints = safeCriteria.reduce((sum, item) => sum + Number(item.maxPoints || 0), 0);
+  const publishedTotalPoints = publishedCriteria.reduce((sum, item) => sum + Number(item.maxPoints || 0), 0);
+  const isSuggesting = !!suggestingJobs[selectedJobId];
+  const selectedDescription = safeJobs.find(j => j.id === selectedJobId)?.description || "";
+  const setDraft = criteria => setRubricDrafts(prev => ({...prev, [selectedJobId]: criteria}));
 
-  const handleSuggestSkills = async () => {
-    if (!selectedJobId) return;
+  const generateSkills = async jobId => {
+    if (!jobId || pendingSuggestions.current.has(jobId)) return;
+    pendingSuggestions.current.add(jobId);
+    attemptedSuggestions.current.add(jobId);
+    setSuggestingJobs(prev => ({...prev, [jobId]: true}));
+    setSuggestionNotices(prev => ({...prev, [jobId]: "Reading the saved job description with Qwen. This may take a moment..."}));
     try {
-      const result = await api.suggestSkills(selectedJobId);
-      const seen = new Set();
-      const criteria = [...result.essential.map(name=>({name,description:"Essential",maxPoints:10})),
-        ...result.desirable.map(name=>({name,description:"Desirable",maxPoints:5}))]
-        .filter(c => {
-          const key = c.name.trim().toLowerCase();
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        }).map((c,i)=>({...c,id:Date.now()+i}));
-      if (!criteria.length) {setRubricPublishedNotice("No job skills found in the description.");return;}
-      setRubrics(prev=>({...prev,[selectedJobId]:{...activeRubric,criteria}}));
-      setRubricPublishedNotice(criteria.length > 15
-        ? `Found ${criteria.length} skills. All are shown below. Keep up to 15 criteria before publishing the rubric.`
-        : "Review the suggested skills and marks, then save the CV screening rubric.");
-    } catch (err) {setRubricPublishedNotice(err.message);}
+      const result = await api.suggestSkills(jobId);
+      const criteria = suggestedCriteria(result);
+      if (!criteria.length) {
+        setSuggestionNotices(prev => ({...prev, [jobId]: "No skills could be verified in this job description. Retry or add criteria manually."}));
+        return;
+      }
+      setRubricDrafts(prev => ({...prev, [jobId]: criteria}));
+      const note = criteria.length > 15 ? " Keep up to 15 criteria before publishing." : "";
+      const omitted = result.omitted ? ` ${result.omitted} unsupported suggestion(s) omitted.` : "";
+      setSuggestionNotices(prev => ({...prev, [jobId]: `Extracted ${criteria.length} job-specific skills using ${result.engine}. Review the categories and marks before publishing.${omitted}${note}`}));
+    } catch (err) {
+      setSuggestionNotices(prev => ({...prev, [jobId]: err.message + " The vacancy is saved; retry or add criteria manually."}));
+    } finally {
+      pendingSuggestions.current.delete(jobId);
+      setSuggestingJobs(prev => ({...prev, [jobId]: false}));
+    }
   };
+
+  const handleSuggestSkills = () => {
+    setRubricPublishedNotice("");
+    setEditingCriterionId(null);
+    generateSkills(selectedJobId);
+  };
+
+  // Automatically generate the initial draft only for an empty or legacy starter rubric.
+  // Never replace an existing approved or manually edited rubric on navigation.
+  useEffect(() => {
+    if (activeTab !== "hr-rubric" || !selectedJobId || !rubrics[selectedJobId] ||
+        !selectedDescription.trim() || activeRubric.isPublishedToAi || safeCriteria.length ||
+        Object.hasOwn(rubricDrafts, selectedJobId) || attemptedSuggestions.current.has(selectedJobId)) return;
+    generateSkills(selectedJobId);
+  }, [activeTab, selectedJobId, rubrics, selectedDescription, safeCriteria.length, rubricDrafts]);
 
   const handleAddCriterion = (e) => {
     e.preventDefault();
-    if (!newCriterionName.trim() || !selectedJobId) return;
+    if (isSuggesting || !newCriterionName.trim() || !selectedJobId) return;
 
-    const updatedRubric = {
-      ...activeRubric,
-      jobTitle: selectedJobObj?.title || activeRubric.jobTitle,
-      criteria: [
-        ...safeCriteria,
-        {
-          id: Date.now(),
-          name: newCriterionName.trim(),
-          maxPoints: Number(newCriterionPoints),
-        },
-      ],
-    };
-
-    setRubrics({
-      ...rubrics,
-      [selectedJobId]: updatedRubric,
-    });
+    setDraft([...safeCriteria, {
+      id: Date.now(), name: newCriterionName.trim(),
+      description: newCriterionCategory, maxPoints: Number(newCriterionPoints),
+    }]);
     setNewCriterionName("");
     setNewCriterionPoints(10);
     setRubricPublishedNotice("");
@@ -271,30 +305,25 @@ export default function HrWorkspacePage({
   const handleStartEditCriterion = (criterion) => {
     setEditingCriterionId(criterion.id);
     setEditCriterionName(criterion.name);
+    setEditCriterionCategory(skillCategory(criterion.description));
     setEditCriterionPoints(criterion.maxPoints);
   };
 
   const handleSaveEditCriterion = (criterionId) => {
-    if (!editCriterionName.trim() || !selectedJobId) return;
+    if (isSuggesting || !editCriterionName.trim() || !selectedJobId) return;
 
     const updatedCriteria = safeCriteria.map((c) =>
       c.id === criterionId
         ? {
             ...c,
             name: editCriterionName.trim(),
+            description: editCriterionCategory,
             maxPoints: Math.max(1, Number(editCriterionPoints) || 1),
           }
         : c
     );
 
-    setRubrics({
-      ...rubrics,
-      [selectedJobId]: {
-        ...activeRubric,
-        jobTitle: selectedJobObj?.title || activeRubric.jobTitle,
-        criteria: updatedCriteria,
-      },
-    });
+    setDraft(updatedCriteria);
 
     setEditingCriterionId(null);
     setRubricPublishedNotice(
@@ -303,17 +332,10 @@ export default function HrWorkspacePage({
   };
 
   const handleDeleteCriterion = (criterionId) => {
-    if (!selectedJobId) return;
+    if (isSuggesting || !selectedJobId) return;
 
     const updatedCriteria = safeCriteria.filter((c) => c.id !== criterionId);
-    setRubrics({
-      ...rubrics,
-      [selectedJobId]: {
-        ...activeRubric,
-        jobTitle: selectedJobObj?.title || activeRubric.jobTitle,
-        criteria: updatedCriteria,
-      },
-    });
+    setDraft(updatedCriteria);
     if (editingCriterionId === criterionId) setEditingCriterionId(null);
     setRubricPublishedNotice("");
   };
@@ -322,7 +344,7 @@ export default function HrWorkspacePage({
   // Saving creates a NEW rubric version on the server (v1.0 -> v1.1), so older
   // screenings still show which version they were scored against.
   const handlePublishRubricToAi = async () => {
-    if (!selectedJobId || safeCriteria.length === 0) return;
+    if (!selectedJobId || isSuggesting || safeCriteria.length === 0) return;
     if (safeCriteria.length > 15) {
       setRubricPublishedNotice("Choose up to 15 criteria before publishing the rubric.");
       return;
@@ -332,7 +354,9 @@ export default function HrWorkspacePage({
         selectedJobId,
         safeCriteria.map((c) => ({ name: c.name, description: c.description || "", maxPoints: Number(c.maxPoints) }))
       );
-      setRubrics({ ...rubrics, [selectedJobId]: saved });
+      setRubrics(prev => ({...prev, [selectedJobId]: saved}));
+      setRubricDrafts(prev => { const next = {...prev}; delete next[selectedJobId]; return next; });
+      setSuggestionNotices(prev => ({...prev, [selectedJobId]: ""}));
       setRubricPublishedNotice(
         `Saved ${safeCriteria.length} criteria (${totalPoints} pts) for ${activeRubric.jobTitle} as rubric ${saved.version}. AI CV Screening will now evaluate CVs using these criteria.`
       );
@@ -384,7 +408,7 @@ export default function HrWorkspacePage({
   };
 
   const handleScanSingleCv = async () => {
-    if (applicantsForSelectedJob.length === 0 || safeCriteria.length === 0) return;
+    if (applicantsForSelectedJob.length === 0 || publishedCriteria.length === 0) return;
 
     const targetApplicant =
       applicantsForSelectedJob.find((a) => a.id === selectedApplicantId) ||
@@ -398,7 +422,7 @@ export default function HrWorkspacePage({
   // Screens every CV for the selected role on the server (one by one) and shows them ranked.
   // Ranking helps HR prioritise reading; it never shortlists or rejects anyone by itself.
   const handleScanAllCvsForRole = async () => {
-    if (applicantsForSelectedJob.length === 0 || safeCriteria.length === 0) return;
+    if (applicantsForSelectedJob.length === 0 || publishedCriteria.length === 0) return;
 
     setIsScanningAi(true);
     setAiSummaryResult(null);
@@ -610,6 +634,14 @@ export default function HrWorkspacePage({
         {activeTab === "hr-rubric" && (
           <RubricBuilderTab
             activeRubric={activeRubric}
+            publishedCriteria={publishedCriteria}
+            publishedTotalPoints={publishedTotalPoints}
+            selectedDescription={selectedDescription}
+            isSuggesting={isSuggesting}
+            newCriterionCategory={newCriterionCategory}
+            setNewCriterionCategory={setNewCriterionCategory}
+            editCriterionCategory={editCriterionCategory}
+            setEditCriterionCategory={setEditCriterionCategory}
             editCriterionName={editCriterionName}
             editCriterionPoints={editCriterionPoints}
             editingCriterionId={editingCriterionId}
@@ -623,7 +655,7 @@ export default function HrWorkspacePage({
             jobOptions={jobOptions}
             newCriterionName={newCriterionName}
             newCriterionPoints={newCriterionPoints}
-            rubricPublishedNotice={rubricPublishedNotice}
+            rubricPublishedNotice={rubricPublishedNotice || suggestionNotices[selectedJobId] || ""}
             safeCriteria={safeCriteria}
             selectedJobId={selectedJobId}
             setAiSummaryResult={setAiSummaryResult}
@@ -653,7 +685,7 @@ export default function HrWorkspacePage({
             handleScanSingleCv={handleScanSingleCv}
             isScanningAi={isScanningAi}
             jobOptions={jobOptions}
-            safeCriteria={safeCriteria}
+            safeCriteria={publishedCriteria}
             selectedApplicantId={selectedApplicantId}
             selectedJobId={selectedJobId}
             setActiveTab={setActiveTab}
@@ -661,7 +693,7 @@ export default function HrWorkspacePage({
             setBatchAiResults={setBatchAiResults}
             setSelectedApplicantId={setSelectedApplicantId}
             setSelectedJobId={setSelectedJobId}
-            totalPoints={totalPoints}
+            totalPoints={publishedTotalPoints}
           />
           </>
         )}

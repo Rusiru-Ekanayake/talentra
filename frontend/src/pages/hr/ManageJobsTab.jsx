@@ -102,7 +102,8 @@ export default function ManageJobsTab({
           </select>
 
           <textarea
-            rows={2}
+            rows={5}
+            required
             placeholder="Job description, responsibilities & requirements..."
             value={newJobDescription}
             onChange={(e) => setNewJobDescription(e.target.value)}

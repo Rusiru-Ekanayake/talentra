@@ -9,7 +9,8 @@ export function keywordEvidence({ criteria, anonymisedCv }) {
     summary: "Generated without the AI model (fallback). Please review the evidence manually.",
     skills: [],
     criteria: criteria.map((c) => {
-      const keywords = `${c.name} ${c.description || ""}`.toLowerCase().split(/[^a-z0-9+#]+/)
+      const description = /^(essential|desirable|must-have|nice-to-have)$/i.test(c.description || "") ? "" : c.description || "";
+      const keywords = `${c.name} ${description}`.toLowerCase().split(/[^a-z0-9+#]+/)
         .filter((w) => w.length > 2 && !STOP.has(w));
       // Pick the CV sentence that mentions the most criterion keywords
       let best = { sentence: "", hits: 0 };
