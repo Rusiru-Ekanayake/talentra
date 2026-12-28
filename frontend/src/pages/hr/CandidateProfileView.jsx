@@ -214,7 +214,7 @@ export default function CandidateProfileView({
 
       {viewedCandidate.assignedInterviewer && <p className="step-desc">Assigned interviewer: <strong>{viewedCandidate.assignedInterviewer}</strong> · {viewedCandidate.scorecardSubmitted ? "Scorecard submitted" : viewedCandidate.questionsApproved ? "Questions prepared" : "Interview assigned"}</p>}
       {viewedCandidate.status === "rejected" && viewedCandidate.latestDecision && <p className="step-desc">Rejection reason: {viewedCandidate.latestDecision.reason} · {viewedCandidate.latestDecision.decidedBy}</p>}
-      {hasBlockingSecurity(viewedCandidate) && <p role="status" style={{color:"#92400e",background:"#fff4e5",padding:12,borderRadius:8}}>Security review required. Review the flagged CV in the Recruitment Pipeline before advancing this candidate.</p>}
+      {hasBlockingSecurity(viewedCandidate) && <p role="status" style={{color:"#92400e",background:"#fff4e5",padding:12,borderRadius:8}}>Security flag recorded. View the flagged CV and its review status under Pipeline → Security Review.</p>}
       {/* Sub-Navigation Tabs: Summary | Score Breakdown | Recruitment Journey */}
       <div
         style={{
