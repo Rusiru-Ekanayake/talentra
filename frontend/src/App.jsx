@@ -309,6 +309,7 @@ export default function App() {
           <InterviewerWorkspacePage
             currentUser={currentUser}
             activeTab={route}
+            setActiveTab={handleNavigate}
             rubrics={rubrics}
           />
         )}

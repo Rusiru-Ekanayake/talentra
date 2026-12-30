@@ -1,22 +1,14 @@
-// Interview scores are independent of CV screening. One active version per vacancy.
-export function starterInterviewCriteria(title) {
-  return [
-    { name: "Technical knowledge", description: `Accuracy and depth of job-related answers for ${title}.`, maxPoints: 35 },
-    { name: "Practical problem solving", description: "Work through realistic job tasks and explain decisions.", maxPoints: 30 },
-    { name: "Applied experience", description: "Describe relevant work, individual contribution and outcomes.", maxPoints: 25 },
-    { name: "Communication of technical ideas", description: "Explain job-related reasoning clearly, without judging accent or personality.", maxPoints: 10 },
-  ];
-}
-
-// Caller holds the vacancy row lock, making the active version shared and race-safe.
-export async function createInterviewRubric(client, jobId, version, actorId, criteria) {
-  const {rows:[rubric]}=await client.query(
-    "INSERT INTO interview_rubrics(job_id,version,created_by) VALUES($1,$2,$3) RETURNING id,version",
-    [jobId,version,actorId]);
-  for(const [position,c] of criteria.entries()) {
-    await client.query("INSERT INTO interview_rubric_criteria(rubric_id,name,description,max_points,position) VALUES($1,$2,$3,$4,$5)",
-      [rubric.id,c.name,c.description,c.maxPoints,position]);
-  }
+// Caller holds the vacancy row lock. Each original HR rubric version gets
+// exactly one immutable assessment projection with the original skill weights.
+export async function ensureSharedInterviewRubric(client,jobId,sourceId) {
+  const {rows:[existing]}=await client.query("SELECT id FROM interview_rubrics WHERE source_cv_rubric_id=$1 AND job_id=$2",[sourceId,jobId]);
+  if(existing)return existing;
+  const {rows:[source]}=await client.query("SELECT id,created_by FROM rubrics WHERE id=$1 AND job_id=$2",[sourceId,jobId]);
+  if(!source)return null;
+  const {rows:[rubric]}=await client.query(`INSERT INTO interview_rubrics(job_id,version,is_active,created_by,source_cv_rubric_id)
+    SELECT $1::varchar(60),COALESCE(MAX(version),0)+1,FALSE,$2::int,$3::int FROM interview_rubrics WHERE job_id=$1::varchar(60) RETURNING id`,[jobId,source.created_by,source.id]);
+  const result=await client.query(`INSERT INTO interview_rubric_criteria(rubric_id,name,description,max_points,position,source_cv_criterion_id)
+    SELECT $1,name,description,max_points,position,id FROM rubric_criteria WHERE rubric_id=$2`,[rubric.id,source.id]);
+  if(!result.rowCount)return null; // the caller rolls back the handoff
   return rubric;
 }
-

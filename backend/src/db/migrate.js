@@ -7,6 +7,8 @@ import { pool } from "./pool.js";
 import { backfillSecurityFlags } from "../services/securityReview.js";
 
 const INTERVIEW_WORKFLOW_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../database/interview_workflow.sql");
+const SHARED_RUBRIC_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../database/shared_interview_rubric.sql");
+const ASSESSMENT_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../database/interview_assessment.sql");
 const SECURITY_REVIEW_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../database/security_review.sql");
 const SCHEMA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../database/schema.sql");
 
@@ -50,5 +52,7 @@ async function ensureSprint1Tables(client = pool) {
   )`);
   await client.query(await fs.readFile(INTERVIEW_WORKFLOW_FILE, "utf8"));
   await client.query(await fs.readFile(SECURITY_REVIEW_FILE, "utf8"));
+  await client.query(await fs.readFile(ASSESSMENT_FILE, "utf8"));
+  await client.query(await fs.readFile(SHARED_RUBRIC_FILE, "utf8"));
   await backfillSecurityFlags(client);
 }

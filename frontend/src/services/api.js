@@ -78,9 +78,10 @@ export const api = {
   // ---- Interview preparation and feedback ----
   suggestSkills: (jobId) => request(`/interviews/jobs/${jobId}/skills`, { method: "POST" }),
   generateCandidateQuestions: (id) => request(`/interviews/${id}/questions/generate`,{method:"POST"}),
-  approveCandidateQuestions: (id,questions) => request(`/interviews/${id}/questions`,{method:"PUT",body:{questions}}),
+  approveCandidateQuestions: (id,body) => request(`/interviews/${id}/questions`,{method:"PUT",body}),
   listInterviews: () => request("/interviews"),
-  publishInterviewRubric: (jobId, criteria) => request(`/interviews/jobs/${jobId}/rubric`, { method: "PUT", body: {criteria} }),
+  saveAssessmentDraft: (id, body) => request(`/interviews/${id}/draft`,{method:"PUT",body}),
+  generateAssessmentSummary: (id, body) => request(`/interviews/${id}/assessment-summary`,{method:"POST",body}),
   submitScorecard: (id, body) => request(`/interviews/${id}/scorecard`, { method: "POST", body }),
   feedbackSummary: (id) => request(`/interviews/${id}/summary`, { method: "POST" }),
   // ---- AI screening ----

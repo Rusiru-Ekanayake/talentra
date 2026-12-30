@@ -1,9 +1,10 @@
 import { pool } from "../db/pool.js";
 import { securityDecisionBlock } from "./securityReview.js";
+import { ensureSharedInterviewRubric } from "./interviewRubrics.js";
 import { sendStageNotification } from "./notificationService.js";
 
 // A human HR action transfers an already-screened candidate to an interviewer.
-// The role's CV rubric stays pinned for question generation; scoring uses the interview rubric.
+// The pinned CV rubric defines both screening and independent interview marks.
 export async function shortlistAndHandoff(appCode,actorId,reason) {
   const client=await pool.connect();
   try {
@@ -23,13 +24,14 @@ export async function shortlistAndHandoff(appCode,actorId,reason) {
     const {rows:[interviewer]}=await client.query(`SELECT u.id FROM users u WHERE u.role='interviewer' AND u.is_active AND ($1::int IS NULL OR u.id=$1)
       ORDER BY (SELECT COUNT(*) FROM interviews i WHERE i.interviewer_id=u.id AND i.status='scheduled'),u.id LIMIT 1`,[existing?.interviewer_id??null]);
     if(!interviewer)return await reject(409,"No active interviewer is available.");
-    const {rows:[rubric]}=await client.query("SELECT id FROM interview_rubrics WHERE job_id=$1 AND is_active",[job.id]);
+    const rubric=await ensureSharedInterviewRubric(client,job.id,screening.rubric_id);
+    if(!rubric)return await reject(409,"The screening rubric is unavailable. Ask HR to review the application.");
     const {rows:[interview]}=await client.query(`INSERT INTO interviews(application_id,interviewer_id,rubric_id,interview_rubric_id)
-        VALUES($1,$2,$3,$4) RETURNING id`,[app.id,interviewer.id,screening.rubric_id,rubric?.id??null]);
+        VALUES($1,$2,$3,$4) RETURNING id`,[app.id,interviewer.id,screening.rubric_id,rubric.id]);
     await client.query("UPDATE applications SET status='interview',status_updated_at=NOW() WHERE id=$1",[app.id]);
     if(!alreadyShortlisted) await client.query("INSERT INTO decisions(application_id,decision,reason,decided_by) VALUES($1,'shortlist',$2,$3)",[app.id,reason||"Shortlisted for interview",actorId]);
     await client.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,$4,$5)",
-      [actorId,alreadyShortlisted?"application.interviewer_assigned":"application.shortlisted_for_interview","application",app.app_code,{interviewId:interview.id,interviewerId:interviewer.id}]);
+      [actorId,alreadyShortlisted?"application.interviewer_assigned":"application.shortlisted_for_interview","application",app.app_code,{interviewId:interview.id,interviewerId:interviewer.id,cvRubricId:screening.rubric_id,assessmentRubricId:rubric.id}]);
     await sendStageNotification(app,"interview",client);
     await client.query("COMMIT");
     return {success:true};

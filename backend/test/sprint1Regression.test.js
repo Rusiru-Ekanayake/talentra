@@ -82,11 +82,13 @@ test("scorecard stores ratings within rubric limits and completes interview",asy
   const calls=[];t.mock.method(pool,"connect",async()=>({query:async(sql,params)=>{
     calls.push([sql,params]);
     if(sql.startsWith("SELECT i.*,a.status"))return {rows:[{id:1,interviewer_id:3,status:"scheduled",rubric_id:2,interview_rubric_id:5,application_id:17,application_status:"interview"}]};
-    if(sql.startsWith("SELECT interview_id FROM interview_candidate_questions"))return {rows:[{interview_id:1}]};
-    if(sql.startsWith("SELECT id,max_points"))return {rows:[{id:10,max_points:10}]};
+    if(sql.startsWith("SELECT * FROM interview_candidate_questions"))return {rows:[{interview_id:1,revision:1,assessment_rubric_id:5,screening_id:9,questions:[{questionId:1,assessmentCriterionId:10,maxPoints:10}]}]};
+    if(sql.includes("FROM interview_rubric_criteria"))return {rows:[{id:10,name:"JavaScript",maxPoints:10}]};
+    if(sql.includes("FROM screenings WHERE"))return {rows:[{id:9,total_awarded:8,total_max:10,skills:[]}]};
+    if(sql.includes("FROM rubric_criteria c LEFT JOIN"))return {rows:[{id:2,name:"JavaScript",description:"Must-have",max_points:10}]};
     return {rows:[]};
   },release(){}}));mockQuery(t,()=>({rows:[]}));
-  const res=response();await submitScorecard({params:{id:"1"},user:{id:3},body:scorecardSchema.parse({ratings:[{criterionId:10,points:8}],recommendation:"yes",comments:"Clear example"})},res);
+  const res=response();await submitScorecard({params:{id:"1"},user:{id:3},body:scorecardSchema.parse({rubricId:5,questionRevision:1,draftRevision:0,questionRatings:[{questionId:1,points:8,notes:"Clear example"}],criterionObservations:[{criterionId:10,notes:"Good reasoning"}],feedback:{strengths:"Example",improvements:"Testing",technical:"Correct answer",overall:"Clear example",recommendation:"yes"}})},res);
   assert.equal(res.code,201);assert.ok(calls.some(([sql])=>sql.startsWith("INSERT INTO scorecards")));assert.ok(calls.some(([sql])=>sql.startsWith("UPDATE interviews")));assert.ok(calls.some(([sql])=>sql.includes("decision_pending")));assert.ok(calls.some(([sql])=>sql.includes("INSERT INTO notifications")));assert.ok(calls.some(([sql,params])=>sql.includes("FROM interview_rubric_criteria")&&params[0]===5));
 });
 test("scorecard rejects unassigned interviewer",async t=>{
@@ -151,6 +153,8 @@ test("shortlist for interview assigns an interviewer and records the decision an
     if(sql.startsWith("SELECT id,title FROM jobs"))return {rows:[{id:"test-job",title:"Developer"}]};
     if(sql.includes("SELECT u.id FROM users"))return {rows:[{id:3}]};
     if(sql.startsWith("SELECT id FROM interview_rubrics"))return {rows:[]};
+    if(sql.startsWith("SELECT id,created_by FROM rubrics"))return {rows:[{id:2,created_by:1}]};
+    if(sql.startsWith("INSERT INTO interview_rubrics"))return {rows:[{id:5}]};
     if(sql.includes("INSERT INTO interviews"))return {rows:[{id:6}]};
     return {rows:[],rowCount:1};
   },release(){}}));
@@ -158,11 +162,12 @@ test("shortlist for interview assigns an interviewer and records the decision an
   const res=response();await updateStatus({params:{id:fixture.app_code},user:{id:1,role:"hr"},body:{status:"interview",reason:"Interview approved"}},res);
   assert.equal(res.data.status,"interview");
   assert.equal(res.data.hasInterview,true);
-  assert.deepEqual(calls.find(([sql])=>sql.includes("INSERT INTO interviews"))[1],[17,3,2,null]);
+  assert.deepEqual(calls.find(([sql])=>sql.includes("INSERT INTO interviews"))[1],[17,3,2,5]);
   assert.ok(calls.some(([sql])=>sql.includes("SET status='interview'")));
   assert.ok(calls.some(([sql])=>sql.startsWith("INSERT INTO notifications")));
   assert.ok(calls.some(([sql])=>sql==="COMMIT"));
-  assert.equal(calls.some(([sql])=>sql.includes("INSERT INTO interview_rubrics")),false);
+  assert.ok(calls.some(([sql])=>sql.includes("INSERT INTO interview_rubrics")&&sql.includes("source_cv_rubric_id")));
+  assert.ok(calls.some(([sql])=>sql.includes("INSERT INTO interview_rubric_criteria")&&sql.includes("FROM rubric_criteria")));
 });
 test("shortlist refuses duplicate handoff or an unscreened candidate",async t=>{
   const {shortlistAndHandoff}=await import("../src/services/interviewHandoff.js");
@@ -177,22 +182,11 @@ test("shortlist refuses duplicate handoff or an unscreened candidate",async t=>{
   existing=false;const unscreened=await shortlistAndHandoff(fixture.app_code,1,"");
   assert.equal(unscreened.status,409);assert.match(unscreened.error,/Screen the CV/);
 });
-test("only the interviewer can publish independent interview criteria; pending interviews adopt them",async t=>{
+test("interviewers cannot publish an independent rubric or change the HR rubric",async t=>{
   const {publishInterviewRubric}=await import("../src/controllers/interviewRubricController.js");
-  const calls=[];
-  t.mock.method(pool,"connect",async()=>({query:async(sql,params)=>{
-    calls.push([sql,params]);
-    if(sql.startsWith("SELECT id FROM jobs"))return {rows:[{id:"test-job"}]};
-    if(sql.includes("SELECT i.id FROM interviews"))return {rows:[{id:6}]};
-    if(sql.startsWith("SELECT id,version FROM interview_rubrics"))return {rows:[{id:4,version:1}]};
-    if(sql.startsWith("INSERT INTO interview_rubrics"))return {rows:[{id:5,version:2}]};
-    return {rows:[],rowCount:1};
-  },release(){}}));
+  t.mock.method(pool,"connect",async()=>{throw Error("Retired endpoint must not write to the database");});
   const res=response();await publishInterviewRubric({params:{jobId:"test-job"},user:{id:3,role:"interviewer"},body:{criteria:[{name:"Technical exercise",description:"Solve a job task",maxPoints:100}]}},res);
-  assert.equal(res.data.version,2);
-  assert.ok(calls.some(([sql])=>sql.startsWith("INSERT INTO interview_rubric_criteria")));
-  assert.ok(calls.some(([sql])=>sql.includes("UPDATE interviews i SET interview_rubric_id")&&sql.includes("status='scheduled'")));
-  assert.equal(calls.some(([sql])=>sql.includes("INSERT INTO rubric_criteria")),false);
+  assert.equal(res.code,403);assert.match(res.data.error,/HR-approved/);
 });
 test("manager cannot decide before interview scorecard is submitted",async t=>{
   mockQuery(t,sql=>({rows:sql.includes("FROM applications a WHERE app_code")?[{...fixture,status:"interview"}]:[]}));

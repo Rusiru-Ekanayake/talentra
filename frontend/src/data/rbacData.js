@@ -25,8 +25,9 @@ export const ROLE_MENUS = {
   ],
   interviewer: [
     { label: "Interviews", key: "int-interviews" },
-    { label: "Scorecards", key: "int-scorecards" },
-    { label: "Interview Rubrics", key: "int-rubrics" },
+    { label: "AI Questions", key: "int-questions" },
+    { label: "Assessment", key: "int-assessment" },
+    { label: "Interview Review", key: "int-review" },
   ],
   hiring_manager: [{ label: "Final Decisions", key: "manager-feedback" }],
   management: [{ label: "Dashboard", key: "management-dashboard" }],

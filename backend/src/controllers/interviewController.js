@@ -1,8 +1,10 @@
+import { feedbackRelevance,summaryNeedsRelevanceRefresh } from "../services/feedbackRelevance.js";
 import { z } from "zod";
 import { pool, query } from "../db/pool.js";
 import { chatJson, MODEL_LABEL } from "../services/ai/ollamaClient.js";
-import { starterInterviewCriteria } from "../services/interviewRubrics.js";
-import { sendStageNotification } from "../services/notificationService.js";
+import { loadInterviewCv } from "../services/interviewCvContext.js";
+import { validQuestionMapping, assessmentDigest } from "../services/interviewAssessment.js";
+export { submitScorecard, scorecardSchema } from "./interviewAssessmentController.js";
 import { groundJobSkills } from "../services/ai/jobSkills.js";
 import { anonymiseCv } from "../services/ai/anonymiser.js";
 
@@ -38,70 +40,56 @@ export async function suggestSkills(req, res) {
 export async function listInterviews(req,res) {
   const isInterviewer=req.user.role==="interviewer";
   const filter=isInterviewer?"WHERE i.interviewer_id=$1 AND i.status IN ('scheduled','completed')":"WHERE i.status='completed' AND EXISTS(SELECT 1 FROM scorecards s WHERE s.interview_id=i.id)";
-  const {rows}=await query(`SELECT i.id,i.scheduled_at,i.created_at,i.status,i.rubric_id,i.interview_rubric_id,
-      a.candidate_code,a.job_id,a.app_code,a.status AS application_status,j.title,
-      u.full_name AS interviewer_name,ir.version AS rubric_version,active.version AS active_rubric_version,
+  const {rows}=await query(`SELECT i.id,i.scheduled_at,i.created_at,i.status,i.rubric_id,i.interview_rubric_id,i.application_id,
+      a.candidate_code,a.job_id,a.app_code,a.status AS application_status,j.title,j.department,j.description AS job_description,
+      COALESCE(a.candidate_name,(SELECT full_name FROM users WHERE id=a.candidate_user_id),'') AS candidate_name,
+      EXISTS(SELECT 1 FROM cv_security_flags f WHERE f.application_id=a.id AND f.status<>'cleared') AS security_blocked,
+      u.full_name AS interviewer_name,ir.version AS rubric_version,hr.version AS cv_rubric_version,
+      (ir.source_cv_rubric_id IS NOT NULL AND ir.source_cv_rubric_id=i.rubric_id) AS shared_rubric,
       COALESCE(q.questions,'[]'::jsonb) AS questions,q.approved_at AS questions_approved_at,
+      q.revision AS question_revision,q.assessment_rubric_id AS mapped_rubric_id,q.screening_id,
+      (SELECT row_to_json(d) FROM interview_assessment_drafts d WHERE d.interview_id=i.id) AS assessment_draft,
       (SELECT json_agg(json_build_object('id',c.id,'name',c.name,'description',c.description,'maxPoints',c.max_points) ORDER BY c.position)
         FROM rubric_criteria c WHERE c.rubric_id=i.rubric_id) AS question_criteria,
       CASE WHEN i.interview_rubric_id IS NOT NULL THEN
-        (SELECT json_agg(json_build_object('id',c.id,'name',c.name,'description',c.description,'maxPoints',c.max_points) ORDER BY c.position)
+        (SELECT json_agg(json_build_object('id',c.id,'name',c.name,'description',c.description,'maxPoints',c.max_points,'sourceCriterionId',c.source_cv_criterion_id) ORDER BY c.position)
           FROM interview_rubric_criteria c WHERE c.rubric_id=i.interview_rubric_id)
       WHEN i.status='completed' THEN
         (SELECT json_agg(json_build_object('id',c.id,'name',c.name,'description',c.description,'maxPoints',c.max_points) ORDER BY c.position)
           FROM rubric_criteria c WHERE c.rubric_id=i.rubric_id)
       ELSE '[]'::json END AS criteria,
-      (SELECT json_agg(json_build_object('id',c.id,'name',c.name,'description',c.description,'maxPoints',c.max_points) ORDER BY c.position)
-        FROM interview_rubric_criteria c WHERE c.rubric_id=active.id) AS active_criteria,
       (SELECT row_to_json(s) FROM scorecards s WHERE s.interview_id=i.id ORDER BY s.id DESC LIMIT 1) AS scorecard,
       scr.total_awarded AS cv_score,scr.total_max AS cv_max
       FROM interviews i JOIN applications a ON a.id=i.application_id JOIN jobs j ON j.id=a.job_id
       JOIN users u ON u.id=i.interviewer_id LEFT JOIN interview_candidate_questions q ON q.interview_id=i.id
       LEFT JOIN interview_rubrics ir ON ir.id=i.interview_rubric_id
-      LEFT JOIN interview_rubrics active ON active.job_id=a.job_id AND active.is_active
+      LEFT JOIN rubrics hr ON hr.id=i.rubric_id
       LEFT JOIN LATERAL (SELECT total_awarded,total_max FROM screenings WHERE application_id=a.id AND rubric_id=i.rubric_id ORDER BY created_at DESC,id DESC LIMIT 1) scr ON TRUE
       ${filter} ORDER BY i.created_at DESC`,isInterviewer?[req.user.id]:[]);
-  res.json(rows.map(row=>({...row,criteria:row.criteria||[],question_criteria:row.question_criteria||[],
-    active_criteria:isInterviewer?(row.active_criteria||starterInterviewCriteria(row.title)):undefined})));
-}
-export const scorecardSchema=z.object({
-  ratings:z.array(z.object({criterionId:z.coerce.number().int(),points:z.coerce.number().int().min(0)})).min(1).max(15),
-  recommendation:z.enum(["strong_yes","yes","no","strong_no"]),
-  comments:z.string().trim().min(1).max(3000)
-});
-export async function submitScorecard(req,res) {
-  const id=Number(req.params.id);
-  if(!Number.isInteger(id)||id<1) return fail(res,400,"Invalid interview ID");
-  const client=await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const {rows:[interview]}=await client.query("SELECT i.*,a.status AS application_status FROM interviews i JOIN applications a ON a.id=i.application_id WHERE i.id=$1 FOR UPDATE OF i,a",[id]);
-    if(!interview||interview.interviewer_id!==req.user.id){await client.query("ROLLBACK");return fail(res,403,"Interview is not assigned to you")}
-    if(interview.status!=="scheduled"){await client.query("ROLLBACK");return fail(res,409,"This interview is already closed")}
-    if(interview.application_status!=="interview"){await client.query("ROLLBACK");return fail(res,409,"This candidate is no longer awaiting interview.")}
-    if(!interview.interview_rubric_id){await client.query("ROLLBACK");return fail(res,409,"Create and publish the interview rubric first.")}
-    const {rows:[approved]}=await client.query("SELECT interview_id FROM interview_candidate_questions WHERE interview_id=$1",[id]);
-    if(!approved){await client.query("ROLLBACK");return fail(res,409,"Review and approve the candidate-specific questions first")}
-    const {rows:criteria}=await client.query("SELECT id,max_points FROM interview_rubric_criteria WHERE rubric_id=$1",[interview.interview_rubric_id]);
-    const {ratings,recommendation,comments}=req.body;
-    const valid=criteria.length>0&&ratings.length===criteria.length&&new Set(ratings.map(r=>r.criterionId)).size===ratings.length&&criteria.every(c=>ratings.some(r=>r.criterionId===c.id&&r.points<=c.max_points));
-    if(!valid){await client.query("ROLLBACK");return fail(res,400,"Score every rubric criterion within its maximum")}
-    await client.query("INSERT INTO scorecards(interview_id,ratings,recommendation,comments) VALUES($1,$2,$3,$4)",[id,JSON.stringify(ratings),recommendation,comments]);
-    await client.query("UPDATE interviews SET status='completed' WHERE id=$1",[id]);
-    await client.query("UPDATE applications SET status='decision_pending',status_updated_at=NOW() WHERE id=$1",[interview.application_id]);
-    await sendStageNotification({id:interview.application_id},"decision_pending",client);
-    await client.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,$4,$5)",
-      [req.user.id,"interview.scorecard_submitted","interview",String(id),{sentTo:"hiring_manager"}]);
-    await client.query("COMMIT");
-    res.status(201).json({submitted:true});
-  } catch(err){await client.query("ROLLBACK");throw err} finally {client.release()}
+  res.json(await Promise.all(rows.map(async row=>{
+    const {candidate_name,application_id,assessment_draft,...safe}=row;
+    const criteria=row.criteria||[];
+    const cv=row.scorecard?.cv_snapshot || await loadInterviewCv({query},row);
+    const {anonymisedCv,...cvContext}=cv||{};
+    const questions=row.scorecard?.question_snapshot||row.questions||[];
+    const mapped=validQuestionMapping({questions,assessment_rubric_id:row.mapped_rubric_id},row.interview_rubric_id,criteria);
+    const draftCurrent=assessment_draft?.rubric_id===row.interview_rubric_id && assessment_draft?.question_revision===row.question_revision;
+    const digest=assessment_draft?assessmentDigest(assessment_draft.payload,assessment_draft.rubric_id,assessment_draft.question_revision):null;
+    const relevance=assessment_draft?feedbackRelevance(assessment_draft.payload,digest,assessment_draft.feedback_relevance):null;
+    const draft=isInterviewer&&assessment_draft?{...assessment_draft,current:draftCurrent,feedback_relevance:relevance,
+      summaryOutdated:!!assessment_draft.ai_summary&&(!draftCurrent||assessment_draft.ai_summary.digest!==digest||summaryNeedsRelevanceRefresh(assessment_draft.ai_summary,relevance))}:null;
+    return {...safe,questions,criteria,question_criteria:cvContext.skills||row.question_criteria||[],
+      cv_context:cvContext,cv_score:cv?.score??row.cv_score,cv_max:cv?.max??row.cv_max,questions_mapped:mapped,
+      assessment_draft:draft};
+  })));
 }
 
 export async function feedbackSummary(req,res) {
   const id=Number(req.params.id);
   if(!Number.isInteger(id)||id<1) return fail(res,400,"Invalid interview ID");
-  const {rows:[row]}=await query(`SELECT s.ratings,s.comments,s.recommendation,i.rubric_id,i.interview_rubric_id FROM scorecards s JOIN interviews i ON i.id=s.interview_id WHERE i.id=$1 ORDER BY s.id DESC LIMIT 1`,[id]);
+  const {rows:[row]}=await query(`SELECT s.ratings,s.comments,s.recommendation,s.structured_feedback,s.ai_summary,i.rubric_id,i.interview_rubric_id FROM scorecards s JOIN interviews i ON i.id=s.interview_id WHERE i.id=$1 ORDER BY s.id DESC LIMIT 1`,[id]);
   if(!row) return fail(res,404,"No submitted scorecard");
+  if(row.structured_feedback) return res.json(row.ai_summary||{summary:"AI summary was not available at submission. Review the original interviewer observations.",engine:"Unavailable"});
   const {rows:criteria}=await query(row.interview_rubric_id ? "SELECT id,name,max_points FROM interview_rubric_criteria WHERE rubric_id=$1" : "SELECT id,name,max_points FROM rubric_criteria WHERE rubric_id=$1",[row.interview_rubric_id??row.rubric_id]);
   const ratings=row.ratings.map(r=>({criterion:criteria.find(c=>c.id===r.criterionId)?.name||"Criterion",points:r.points,max:criteria.find(c=>c.id===r.criterionId)?.max_points||0}));
   const source={ratings, recommendation:row.recommendation,comments:anonymiseCv(row.comments).text};

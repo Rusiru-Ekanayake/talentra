@@ -59,8 +59,8 @@ const criteria=[
   {id:2,name:"Docker",description:"Build containers",max_points:10,evidence_status:"not_found",evidence_quote:""}
 ];
 const contextRows=(sql,args)=>{
-  if(sql.includes("FROM interviews i JOIN applications"))return {rows:args[1]===7?[{id:4,status:"scheduled",rubric_id:2,application_id:42,candidate_name:"Example Name",title:"Developer"}]:[]};
-  if(sql.includes("SELECT id FROM screenings"))return {rows:[{id:9}]};
+  if(sql.includes("FROM interviews i JOIN applications"))return {rows:args[1]===7?[{id:4,status:"scheduled",rubric_id:2,application_id:42,application_status:"interview",candidate_name:"Example Name",title:"Developer"}]:[]};
+  if(sql.includes("FROM screenings WHERE"))return {rows:[{id:9,total_awarded:10,total_max:20,summary:"Python experience",anonymised_text:"Developed Python scripts",skills:["Python"]}]};
   if(sql.includes("FROM rubric_criteria c LEFT JOIN"))return {rows:criteria};
   return {rows:[],rowCount:1};
 };
@@ -78,22 +78,24 @@ test("candidate-specific AI prompt contains verified claims and gaps, not candid
     assert.equal(prompt.criteria[1].evidenceStatus,"not_found");
     assert.doesNotMatch(body.messages[1].content,/Example Name|hidden@example.com/);
     return new Response(JSON.stringify({message:{content:JSON.stringify({questions:[
-      {criterionId:1,kind:"claim",question:"How do Python generators operate?"},
-      {criterionId:2,kind:"gap",question:"How do you construct a Docker image?"},
-      {criterionId:1,kind:"experience",question:"Describe how you validated your Python scripts."}
+      {criterionId:1,kind:"claim",question:"How did you organise and test the scripts?",cvQuote:"Developed Python scripts",assessmentCriterionId:null},
+      {criterionId:2,kind:"gap",question:"How would you package the scripts in a Docker image?",cvQuote:"Developed Python scripts",assessmentCriterionId:null},
+      {criterionId:1,kind:"experience",question:"Describe how you validated your Python scripts.",cvQuote:"Developed Python scripts",assessmentCriterionId:null}
     ]})}}),{status:200});
   });
   const res=response();await generateCandidateQuestions({params:{id:"4"},user:{id:7}},res);
-  assert.equal(res.data.questions.length,3);assert.match(res.data.engine,/Ollama/);
+  assert.equal(res.data.questions.length,3);assert.match(res.data.engine,/^Ollama \([^)]*\)$/);assert.equal(res.data.questions[0].cvQuote,"Developed Python scripts");assert.equal(res.data.questions[1].contextQuote,"Developed Python scripts");
 });
 test("another interviewer cannot generate or approve an assigned question pack",async t=>{
   t.mock.method(pool,"query",async(sql,args)=>contextRows(sql,args));
+  t.mock.method(pool,"connect",async()=>({query:async(sql,args)=>contextRows(sql,args),release(){}}));
   const a=response(),b=response();await generateCandidateQuestions({params:{id:"4"},user:{id:8}},a);
   await approveCandidateQuestions({params:{id:"4"},user:{id:8},body:{questions:[]}},b);
   assert.equal(a.code,403);assert.equal(b.code,403);
 });
 test("assigned interviewer approval persists candidate-specific questions, not a job-wide pack",async t=>{
   const calls=[];t.mock.method(pool,"query",async(sql,args)=>{calls.push([sql,args]);return contextRows(sql,args)});
+  t.mock.method(pool,"connect",async()=>({query:async(sql,args)=>{calls.push([sql,args]);return contextRows(sql,args)},release(){}}));
   const questions=fallbackCandidateQuestions(criteria.map(c=>({...c,evidenceStatus:c.evidence_status})));
   const res=response();await approveCandidateQuestions({params:{id:"4"},user:{id:7},body:candidateQuestionsSchema.parse({questions})},res);
   assert.equal(res.code,200);assert.equal(res.data.questions.length,3);
@@ -117,7 +119,7 @@ test("invalid AI question pack falls back to evidence-based gap, claim and exper
   assert.deepEqual(res.data.questions.map(q=>q.kind),["claim","gap","experience"]);assert.match(res.data.engine,/fallback/);
 });
 test("question generation cannot proceed without screening for the assigned rubric",async t=>{
-  t.mock.method(pool,"query",async(sql,args)=>sql.includes("SELECT id FROM screenings")?{rows:[]}:contextRows(sql,args));
+  t.mock.method(pool,"query",async(sql,args)=>sql.includes("FROM screenings WHERE")?{rows:[]}:contextRows(sql,args));
   const res=response();await generateCandidateQuestions({params:{id:"4"},user:{id:7}},res);
   assert.equal(res.code,409);
 });
@@ -140,8 +142,8 @@ test("new private code is easy to type and accepts lowercase or omitted separato
 
 test("long candidate question packs can be generated and approved without size-based fallback", async t => {
   const questions = [
-    {criterionId:1, kind:"claim", question:"Describe how Python generators work. " + "Explain how you would validate an example against its requirements. ".repeat(10)},
-    {criterionId:1, kind:"experience", question:"Describe a project in which you used Python and how you checked the results."},
+    {criterionId:1, kind:"claim", cvQuote:"Developed Python scripts", question:"Describe how Python generators work. " + "Explain how you would validate an example against its requirements. ".repeat(10)},
+    {criterionId:1, kind:"experience", cvQuote:"Developed Python scripts", question:"Describe a project in which you used Python and how you checked the results."},
     ...Array.from({length:31}, (_, i) => ({criterionId:2, kind:"gap", question:`For Docker scenario ${i+1}, explain how you would build and validate a container.`}))
   ];
   assert.ok(questions.length > 30);
@@ -150,9 +152,10 @@ test("long candidate question packs can be generated and approved without size-b
   t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({message:{content:JSON.stringify({questions})}}), {status:200}));
   const generated = response();
   await generateCandidateQuestions({params:{id:"4"}, user:{id:7}}, generated);
-  assert.match(generated.data.engine, /Ollama/);
+  assert.match(generated.data.engine, /^Ollama \([^)]*\)$/);
   assert.equal(generated.data.questions.length, questions.length);
   assert.ok(generated.data.questions[0].question.length > 500);
+  t.mock.method(pool,"connect",async()=>({query:async(sql,args)=>contextRows(sql,args),release(){}}));
   const approved = response();
   await approveCandidateQuestions({params:{id:"4"}, user:{id:7}, body:candidateQuestionsSchema.parse({questions:generated.data.questions})}, approved);
   assert.equal(approved.code, 200);

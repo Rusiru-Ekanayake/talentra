@@ -1,103 +1,66 @@
 import React,{useEffect,useState} from "react";
-import {api} from "../services/api";
+import { Users, FileText, CalendarCheck, ClipboardCheck, Search, RefreshCw, ArrowRight } from "lucide-react";
+import { api } from "../services/api";
+import InterviewPreparation from "./interviewer/InterviewPreparation.jsx";
+import AssessmentPanel from "./interviewer/AssessmentPanel.jsx";
+import { Badge, CvEvidence, Empty, Field, Overview, SecurityNotice } from "./interviewer/InterviewShared.jsx";
+import { assessmentStatus, filterInterviews, readiness, scoreText } from "./interviewer/interviewData.js";
+import "../styles/interviewer.css";
 
-const input={display:"block",width:"100%",border:"1px solid #cbd5e1",borderRadius:8,padding:10,marginTop:4};
-const names={gap:"Skill gap",claim:"Skill verification",experience:"Experience verification"};
-
-export default function InterviewerWorkspacePage({currentUser,activeTab}) {
+const titles={
+  "int-interviews":["Interviews","Prepare and manage interviews for your assigned candidates."],
+  "int-questions":["AI Interview Questions","Generate and approve personalised questions based on each candidate’s CV."],
+  "int-assessment":["Interview Assessment","Record interview marks and observations against the assigned rubric."],
+  "int-review":["Interview Review","Review the AI summary and submit the completed assessment to the Hiring Manager."],
+};
+export default function InterviewerWorkspacePage({activeTab,setActiveTab}){
   const [interviews,setInterviews]=useState([]);
   const [selectedId,setSelectedId]=useState("");
-  const [roleId,setRoleId]=useState("");
-  const [rubricDraft,setRubricDraft]=useState([]);
-  const [scores,setScores]=useState({});
-  const [draft,setDraft]=useState([]);
-  const [engine,setEngine]=useState("");
-  const [comments,setComments]=useState("");
-  const [recommendation,setRecommendation]=useState("yes");
+  const [filters,setFilters]=useState({search:"",job:"",status:""});
   const [notice,setNotice]=useState("");
+  const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
-  const load=()=>api.listInterviews().then(setInterviews);
-  useEffect(()=>{load().catch(e=>setNotice(e.message));},[]);
-  const ordered=[...interviews.filter(i=>i.status==="scheduled"),...interviews.filter(i=>i.status!=="scheduled")];
+  const [loading,setLoading]=useState(true);
+  const load=async()=>{const data=await api.listInterviews();setInterviews(data);return data;};
+  useEffect(()=>{load().catch(e=>setError(e.message)).finally(()=>setLoading(false));},[]);
+  async function run(work){setBusy(true);setNotice("");setError("");try{const message=await work();if(typeof message==="string")setNotice(message);return true;}catch(e){setError(e.message);return false;}finally{setBusy(false);}}
+  const ordered=[...interviews].sort((a,b)=>(a.status==="completed")-(b.status==="completed")||new Date(b.created_at)-new Date(a.created_at));
+  const visible=filterInterviews(ordered,filters);
   const selected=ordered.find(i=>String(i.id)===selectedId)||ordered[0];
+  useEffect(()=>{if(selected&&String(selected.id)!==selectedId)setSelectedId(String(selected.id));},[selected?.id,selectedId]);
+  const visibleSelected=visible.some(i=>i.id===selected?.id)?selected:null;
+  const chooseCandidate=i=>{if(i.id!==selected?.id){setNotice("");setError("");}setSelectedId(String(i.id));};
+  const questionsTab=activeTab==="int-questions";
+  const assessmentTab=activeTab==="int-assessment";
+  const reviewTab=activeTab==="int-review";
   const roles=[...new Map(ordered.map(i=>[i.job_id,i])).values()];
-  const role=roles.find(i=>i.job_id===roleId)||roles[0];
-  useEffect(()=>{setScores({});setComments("");setRecommendation("yes");setDraft([]);setEngine("");},[selected?.id,selected?.interview_rubric_id]);
-  useEffect(()=>{setRubricDraft(role?.active_criteria?.map(c=>({...c}))||[]);},[role?.job_id,role?.active_rubric_version]);
-  async function run(work){setBusy(true);setNotice("");try{await work()}catch(e){setNotice(e.message)}finally{setBusy(false)}}
-  const updateCriterion=(i,patch)=>setRubricDraft(old=>old.map((c,j)=>i===j?{...c,...patch}:c));
-  const hasPendingRole=role&&interviews.some(i=>i.job_id===role.job_id&&i.status==="scheduled");
-  const total=selected?.criteria.reduce((n,c)=>n+Number(scores[c.id]||0),0)||0;
-  const maximum=selected?.criteria.reduce((n,c)=>n+c.maxPoints,0)||0;
-
-  return <section className="section-block"><div className="container" style={{maxWidth:1000}}>
-    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
-      <div><h1 className="section-title">{activeTab==="int-rubrics"?"Interview Rubrics":activeTab==="int-scorecards"?"Interview Scorecards":"Interviews"}</h1><p className="step-desc">{currentUser.fullName}</p></div>
-      <button className="view-role-btn" disabled={busy} onClick={()=>run(load)}>Refresh</button>
-    </div>
-    {notice&&<p role="status" style={{margin:"12px 0"}}>{notice}</p>}
-    {!interviews.length?<div className="job-card" style={{padding:20,marginTop:16}}>No candidates have been sent to you yet.</div>:activeTab==="int-rubrics"?(
-      <div className="job-card" style={{padding:20,display:"grid",gap:14,marginTop:16}}>
-        <label>Job role<select style={input} value={role.job_id} disabled={busy} onChange={e=>setRoleId(e.target.value)}>{roles.map(r=><option key={r.job_id} value={r.job_id}>{r.title}</option>)}</select></label>
-        <div><h2 className="job-title">Interview marking criteria</h2><p className="step-desc">{role.active_rubric_version?"Published version "+role.active_rubric_version:"Not published yet. Edit the starter criteria or create your own."} · Internal interviewer rubric, separate from CV screening.</p></div>
-        {rubricDraft.map((c,i)=><div key={i} style={{border:"1px solid #e2e8f0",borderRadius:8,padding:12,display:"grid",gap:8}}>
-          <label>Criterion<input style={input} value={c.name} maxLength={160} disabled={busy||!hasPendingRole} onChange={e=>updateCriterion(i,{name:e.target.value})}/></label>
-          <label>What to assess<textarea style={input} rows={2} maxLength={1000} value={c.description||""} disabled={busy||!hasPendingRole} onChange={e=>updateCriterion(i,{description:e.target.value})}/></label>
-          <div style={{display:"flex",alignItems:"end",gap:10}}><label>Maximum marks<input type="number" style={input} min={1} max={100} disabled={busy||!hasPendingRole} value={c.maxPoints} onChange={e=>updateCriterion(i,{maxPoints:e.target.value})}/></label>
-          <button className="view-role-btn" disabled={busy||!hasPendingRole} onClick={()=>setRubricDraft(old=>old.filter((_,j)=>j!==i))}>Remove</button></div>
-        </div>)}
-        <strong>Total marks: {rubricDraft.reduce((n,c)=>n+Number(c.maxPoints||0),0)}</strong>
-        <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
-          <button className="view-role-btn" disabled={busy||!hasPendingRole||rubricDraft.length>=15} onClick={()=>setRubricDraft(old=>[...old,{name:"",description:"",maxPoints:10}])}>Add criterion</button>
-          <button className="btn-red" disabled={busy||!hasPendingRole||!rubricDraft.length||rubricDraft.some(c=>c.name.trim().length<2||!Number.isInteger(Number(c.maxPoints))||Number(c.maxPoints)<1||Number(c.maxPoints)>100)} onClick={()=>run(async()=>{
-            await api.publishInterviewRubric(role.job_id,rubricDraft.map(c=>({name:c.name,description:c.description||"",maxPoints:Number(c.maxPoints)})));
-            await load();setNotice("Interview rubric published for this job role.");
-          })}>Publish interview rubric</button>
-        </div>
-        <p className="step-desc">Publishing applies the new version to pending interviews for this role. Submitted scorecards retain their previous version.</p>
+  const navigate=tab=>{if(tab==="int-interviews")setFilters({search:"",job:"",status:""});if(selected)setSelectedId(String(selected.id));setActiveTab(tab);};
+  const [title,subtitle]=titles[activeTab]||titles["int-interviews"];
+  const metrics=[
+    [Users,"Assigned Candidates",interviews.length],
+    [FileText,"Pending Preparation",interviews.filter(i=>readiness(i)==="Pending Preparation").length],
+    [CalendarCheck,"Ready for Interview",interviews.filter(i=>readiness(i)==="Ready for Interview").length],
+    [ClipboardCheck,"Completed Interviews",interviews.filter(i=>readiness(i)==="Completed Interviews").length]
+  ];
+  return <section className="section-block int-workspace"><div className="container int-container">
+    <header className="int-heading"><div><h1>{title}</h1><p>{subtitle}</p></div><button className="int-secondary" disabled={busy||loading} onClick={()=>run(load)}><RefreshCw size={16}/> Refresh</button></header>
+    {error&&<div role="alert" className="int-error">{error} <button className="int-link" disabled={busy} onClick={()=>run(load)}>Refresh data</button></div>}
+    {notice&&<div role="status" className="int-notice">{notice}</div>}
+    {busy&&<div role="status" className="int-loading">Working… AI operations may take a few minutes.</div>}
+    {loading?<div className="int-card"><Empty text="Loading your assigned interviews…"/></div>:!interviews.length?<div className="int-card"><Empty text="No candidates have been assigned to you yet."/></div>:activeTab==="int-interviews"?<div className="int-section">
+      <div className="int-stats">{metrics.map(([Icon,label,count])=><div className="int-stat" key={label}><Icon size={20}/><strong>{count}</strong><span>{label}</span></div>)}</div>
+      <div className="int-card int-section"><div className="int-card-heading"><div><h3>Assigned candidates</h3><p>{visible.length} of {interviews.length} candidates</p></div></div>
+        <div className="int-filters"><Field label="Candidate ID"><div className="int-search"><Search size={17}/><input placeholder="Search Candidate ID" value={filters.search} onChange={e=>setFilters(f=>({...f,search:e.target.value}))}/></div></Field><Field label="Vacancy"><select value={filters.job} onChange={e=>setFilters(f=>({...f,job:e.target.value}))}><option value="">All vacancies</option>{roles.map(i=><option key={i.job_id} value={i.job_id}>{i.title}</option>)}</select></Field><Field label="Interview status"><select value={filters.status} onChange={e=>setFilters(f=>({...f,status:e.target.value}))}><option value="">All statuses</option>{metrics.slice(1).map(([,label])=><option key={label}>{label}</option>)}</select></Field><button className="int-secondary" onClick={()=>setFilters({search:"",job:"",status:""})}>Clear filters</button></div>
+        <div className="int-table-scroll"><table className="int-table"><thead><tr>{["Candidate ID","Vacancy","CV screening","Preparation status","Assigned","Action"].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{visible.map(i=><tr key={i.id} className={selected?.id===i.id?"selected":""}><td><strong>{i.candidate_code}</strong></td><td>{i.title}</td><td>{scoreText(i.cv_score,i.cv_max)}</td><td><Badge tone={i.security_blocked?"warning":readiness(i)==="Pending Preparation"?"neutral":"good"}>{i.security_blocked?"Security hold":readiness(i)==="Completed Interviews"?"Completed":readiness(i)}</Badge></td><td>{new Date(i.created_at).toLocaleDateString()}</td><td><button className="int-link" disabled={busy} onClick={()=>chooseCandidate(i)}>View Candidate <ArrowRight size={14}/></button></td></tr>)}</tbody></table>{!visible.length&&<Empty text="No assigned candidates match these filters."/>}</div>
       </div>
-    ):<>
-      <div className="job-card" style={{padding:20,marginTop:16,display:"grid",gap:12}}>
-        <label>Candidate<select style={input} disabled={busy} value={String(selected.id)} onChange={e=>setSelectedId(e.target.value)}>{ordered.map(i=><option key={i.id} value={String(i.id)}>{i.candidate_code} — {i.title} ({i.status==="completed"?"submitted":"pending"})</option>)}</select></label>
-        <p className="step-desc">Received: {new Date(selected.created_at||selected.scheduled_at).toLocaleString()} · {selected.cv_score==null?"CV score unavailable":`CV screening score: ${selected.cv_score}/${selected.cv_max}`}</p>
-        {activeTab==="int-interviews"&&<>
-          <h2 className="job-title">Interview questions</h2>
-          <p className="step-desc">Use the CV screening evidence and missing skills to prepare questions. Review and edit before approval.</p>
-          {selected.status==="scheduled"&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-            <button className="btn-red" disabled={busy} onClick={()=>run(async()=>{const result=await api.generateCandidateQuestions(selected.id);setDraft(result.questions);setEngine(result.engine)})}>Generate questions</button>
-            {selected.questions.length>0&&<button className="view-role-btn" disabled={busy} onClick={()=>{setDraft(selected.questions.map(q=>({...q})));setEngine("Saved question pack")}}>Edit approved questions</button>}
-          </div>}
-          {draft.length>0&&<div style={{display:"grid",gap:10}}>
-            <small>{engine} — review before approval</small>
-            {draft.map((q,i)=><label key={i}>{names[q.kind]} · {selected.question_criteria.find(c=>c.id===q.criterionId)?.name}
-              <textarea rows={2} style={input} value={q.question} onChange={e=>setDraft(items=>items.map((item,j)=>i===j?{...item,question:e.target.value}:item))}/>
-            </label>)}
-            <button className="btn-red" disabled={busy||draft.some(q=>!q.question.trim())} onClick={()=>run(async()=>{await api.approveCandidateQuestions(selected.id,draft);await load();setDraft([]);setNotice("Interview questions approved.")})}>Approve questions</button>
-          </div>}
-          <h3>Approved questions</h3>
-          {selected.questions.length?<ol style={{paddingLeft:22}}>{selected.questions.map((q,i)=><li key={i}><strong>{names[q.kind]}: </strong>{q.question}</li>)}</ol>:<p>No approved questions yet.</p>}
-          <p className="step-desc">Use Interview Rubrics to set the marking criteria. Use Scorecards during the interview to record marks and final remarks.</p>
-        </>}
-        {activeTab==="int-scorecards"&&<>
-          <h2 className="job-title">Interview scorecard</h2>
-          {selected.questions.length>0&&<details><summary>Approved interview questions</summary><ol style={{paddingLeft:22}}>{selected.questions.map((q,i)=><li key={i}>{q.question}</li>)}</ol></details>}
-          {selected.scorecard?<div><strong>Submitted to hiring manager</strong><p>Interview score: {selected.scorecard.ratings.reduce((n,r)=>n+r.points,0)}/{maximum}</p><ul>{selected.criteria.map(c=><li key={c.id}>{c.name}: {selected.scorecard.ratings.find(r=>r.criterionId===c.id)?.points??"—"}/{c.maxPoints}</li>)}</ul><p>{selected.scorecard.comments}</p><p>Recommendation: {selected.scorecard.recommendation.replaceAll("_"," ")}</p></div>
-          :!selected.criteria.length?<p>Create and publish an interview rubric for this job in the Interview Rubrics tab first.</p>:<form style={{display:"grid",gap:12}} onSubmit={e=>{e.preventDefault();run(async()=>{
-            await api.submitScorecard(selected.id,{ratings:selected.criteria.map(c=>({criterionId:c.id,points:Number(scores[c.id])})),recommendation,comments});
-            await load();setNotice("Scorecard and final remarks sent to the hiring manager.");
-          })}}>
-            <strong>Interview rubric v{selected.rubric_version} · {total}/{maximum} marks</strong>
-            {selected.criteria.map(c=><label key={c.id}>{c.name} (max {c.maxPoints})
-              <small style={{display:"block"}}>{c.description}</small>
-              <input required style={input} type="number" min={0} max={c.maxPoints} value={scores[c.id]??""} onChange={e=>setScores(old=>({...old,[c.id]:e.target.value}))}/>
-            </label>)}
-            <label>Recommendation<select style={input} value={recommendation} onChange={e=>setRecommendation(e.target.value)}>{["strong_yes","yes","no","strong_no"].map(v=><option key={v} value={v}>{v.replaceAll("_"," ")}</option>)}</select></label>
-            <label>Final remarks<textarea required rows={4} style={input} value={comments} maxLength={3000} onChange={e=>setComments(e.target.value)}/></label>
-            {!selected.questions_approved_at&&<p>Approve the interview questions first.</p>}
-            <button className="btn-red" type="submit" disabled={busy||selected.status!=="scheduled"||!selected.questions_approved_at||!comments.trim()}>Submit to Hiring Manager</button>
-          </form>}
-        </>}
-      </div>
-    </>}
+      {visibleSelected&&<div className="int-section"><Overview interview={visibleSelected}><Badge tone={readiness(visibleSelected)==="Ready for Interview"?"good":"neutral"}>{readiness(visibleSelected)}</Badge></Overview><SecurityNotice interview={visibleSelected}/>
+      {visibleSelected.job_description&&<details className="int-card int-disclosure"><summary>Vacancy description</summary><p className="int-pre">{visibleSelected.job_description}</p></details>}
+      <CvEvidence interview={visibleSelected}/>
+      <div className="int-wrap"><button className="int-primary" onClick={()=>navigate("int-questions")}>View AI Questions <ArrowRight size={14}/></button></div></div>}
+    </div>:<div className="int-section">
+      <div className="int-card int-section"><div className="int-card-heading"><div><h3>Select an assigned candidate</h3><p>{questionsTab?"Review saved questions or prepare a new set.":assessmentTab?"Open a prepared assessment or resume your saved draft.":"Review the AI summary or a submitted assessment."}</p></div></div><div className="int-candidate-select">{ordered.map(i=><button type="button" key={i.id} className={`int-choice ${selected?.id===i.id?"active":""}`} disabled={busy} onClick={()=>chooseCandidate(i)}><strong>{i.candidate_code}</strong><span>{i.title}</span><Badge tone={assessmentStatus(i)==="Submitted"?"good":assessmentStatus(i)==="Preparation Required"?"warning":"neutral"}>{questionsTab?(i.questions_approved_at?(i.questions_mapped?"Approved":"Review required"):"Questions pending"):assessmentStatus(i)}</Badge></button>)}</div></div>
+    </div>}
+    {selected&&<div hidden={!questionsTab} className="int-tab-panel"><InterviewPreparation key={[selected.id,selected.interview_rubric_id,selected.question_revision].join("-")} interview={selected} busy={busy} run={run} load={load} navigate={navigate}/></div>}
+    {selected&&<div hidden={!assessmentTab&&!reviewTab} className="int-tab-panel"><AssessmentPanel key={[selected.id,selected.interview_rubric_id,selected.question_revision,selected.assessment_draft?.revision,!!selected.scorecard].join("-")} mode={reviewTab?"review":"assessment"} interview={selected} busy={busy} run={run} load={load} navigate={navigate}/></div>}
   </div></section>;
 }

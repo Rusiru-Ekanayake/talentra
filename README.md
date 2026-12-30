@@ -8,7 +8,7 @@ The main purpose of the application is to simplify CV screening and help recruit
 
 - Candidates can apply for vacancies by submitting their email address and PDF CV. They can track their application using their candidate ID and private tracking code.
 - HR can create vacancies, define screening criteria, review CV scores and shortlist candidates.
-- Interviewers can prepare candidate-specific questions, create interview rubrics and submit their marks and feedback.
+- Interviewers prepare candidate-specific questions using the HR-approved rubric and submit independent interview marks and feedback.
 - Hiring managers can review interview results and make the final recruitment decision.
 
 ## Technologies used
@@ -137,6 +137,16 @@ The HR Pipeline shows the seven recruitment stages, live screening marks, assign
 Security review tables are created automatically on backend startup, including existing PostgreSQL databases. Existing flagged screenings are backfilled without duplicating detection records. A pending security flag prevents a recruitment decision. A confirmed concern prevents further progression until cleared; an authorised human can reject with a recorded reason. Neither detection nor a security review automatically rejects a candidate. Detection is heuristic and cannot guarantee detection of every prompt injection.
 
 Existing HR, interviewer and hiring-manager responsibilities are preserved. The database retains flag detections, review history and recruitment audit entries.
+
+### Interviewer workspace
+
+The interviewer workspace has four main pages: Interviews, AI Questions, Assessment and Interview Review. The HR-approved rubric version used for CV screening automatically defines the interview skills and maximum marks; no separate rubric publication is required. Personalised questions use each skill's screening marks and verified CV evidence to assess gaps, probe depth or verify claims. Each question is automatically associated with its original skill, with integer marks distributed within the criterion's fixed maximum. Interview marks are independently awarded by the interviewer.
+
+Scorecards support question-level marks and observations, structured feedback, saved drafts and an optional AI summary grounded in the recorded observations. Only interviewers enter marks. Submitting a completed scorecard moves the candidate to Awaiting Final Decision. The Hiring Manager receives separate CV and interview scores, the rubric version, and the submitted notes and recommendation.
+
+Interview Review combines explicit phrase rules with a contextual relevance check in the existing Qwen summary request. Independent lines, sentences and list items are checked separately. The backend validates the source IDs and concern categories, excludes only flagged observations from the summary and preserves the original notes. Mixed statements that cannot be safely separated are reviewed together. Interviewers can revise the notes or record a rationale before submitting; retained flags and the human review are visible to the Hiring Manager. If Qwen is unavailable, the rule-based check and manual review remain available. These advisory checks can miss or incorrectly flag observations; they do not assign marks, establish discrimination or make hiring decisions.
+
+The additive shared-rubric migration runs on backend startup. Existing submitted scorecards and current legacy drafts retain their original rubric. Previously approved questions without a current assessment may require reapproval after automatic association with the HR rubric. AI feedback summaries can be omitted when unavailable or outdated.
 
 ## Project structure
 

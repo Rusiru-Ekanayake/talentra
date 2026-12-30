@@ -60,6 +60,7 @@ test("direct shortlist handoff refuses unresolved and confirmed flags, accepts c
     if (sql.includes("SELECT status FROM cv_security_flags")) return {rows:flags};
     if (sql.startsWith("SELECT id,title FROM jobs")) return {rows:[{id:"test",title:"IT"}]};
     if (sql.startsWith("SELECT u.id FROM users")) return {rows:[{id:9}]};
+    if (sql.startsWith("SELECT id FROM interview_rubrics")) return {rows:[{id:5}]};
     if (sql.includes("INSERT INTO interviews")) return {rows:[{id:10}]};
   });
   const handoff = () => shortlistAndHandoff("APP-T7", 1, "Reviewed CV");
