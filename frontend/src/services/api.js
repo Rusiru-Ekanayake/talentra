@@ -81,6 +81,7 @@ export const api = {
   approveCandidateQuestions: (id,body) => request(`/interviews/${id}/questions`,{method:"PUT",body}),
   listInterviews: () => request("/interviews"),
   saveAssessmentDraft: (id, body) => request(`/interviews/${id}/draft`,{method:"PUT",body}),
+  markFeedbackRelevant: (id, body) => request(`/interviews/${id}/feedback-relevance/mark-relevant`,{method:"POST",body}),
   generateAssessmentSummary: (id, body) => request(`/interviews/${id}/assessment-summary`,{method:"POST",body}),
   submitScorecard: (id, body) => request(`/interviews/${id}/scorecard`, { method: "POST", body }),
   feedbackSummary: (id) => request(`/interviews/${id}/summary`, { method: "POST" }),

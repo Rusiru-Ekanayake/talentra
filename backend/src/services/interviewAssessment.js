@@ -83,6 +83,8 @@ export const assessmentSchema=z.object({
   relevanceReview:z.object({digest:z.string().regex(/^[a-f0-9]{64}$/),reason:z.string().trim().min(1)}).optional(),
 });
 
+export const relevanceDismissalSchema=assessmentSchema.extend({relevanceDismissal:z.object({sourceId:z.string().min(1),digest:z.string().regex(/^[a-f0-9]{64}$/),reason:z.string().trim().min(1)})});
+
 export function validateAssessment(body,pack,criteria,{complete=false}={}) {
   const byQuestion=new Map(pack.questions.map(q=>[q.questionId,q]));
   const ids=new Set(criteria.map(c=>c.id));

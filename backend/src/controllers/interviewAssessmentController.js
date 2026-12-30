@@ -2,7 +2,7 @@ import { pool } from "../db/pool.js";
 import { assessmentSchema,assessmentDigest,validateAssessment,validQuestionMapping } from "../services/interviewAssessment.js";
 import { loadInterviewCv } from "../services/interviewCvContext.js";
 import { summariseAssessment } from "../services/interviewFeedback.js";
-import { feedbackRelevance,summaryNeedsRelevanceRefresh,auditRelevanceChanges } from "../services/feedbackRelevance.js";
+import { feedbackRelevance,summaryNeedsRelevanceRefresh,auditRelevanceChanges,dismissContextualConcern } from "../services/feedbackRelevance.js";
 import { securityDecisionBlock } from "../services/securityReview.js";
 import { sendStageNotification } from "../services/notificationService.js";
 export const scorecardSchema=assessmentSchema;
@@ -32,7 +32,11 @@ async function context(client,id,userId,body,complete) {
   const checked=validateAssessment(body,pack,criteria,{complete});
   if(checked.error)return {status:400,error:checked.error};
   const digest=assessmentDigest(checked.payload,body.rubricId,body.questionRevision);
-  return {interview,pack,criteria,cv,draft,digest,relevance:feedbackRelevance(checked.payload,digest,draft?.feedback_relevance),...checked};
+  // A relevance decision is tied to the original approved rubric and question
+  // context. Changing that context requires a new review.
+  const priorRelevance=draft?.feedback_relevance;
+  const previous=priorRelevance&&(draft.rubric_id!==body.rubricId||draft.question_revision!==body.questionRevision)?{...priorRelevance,dismissals:[]}:priorRelevance;
+  return {interview,pack,criteria,cv,draft,digest,relevance:feedbackRelevance(checked.payload,digest,previous),...checked};
 }
 async function transaction(req,res,complete,work) {
   const id=Number(req.params.id);
@@ -71,6 +75,26 @@ export async function saveAssessmentDraft(req,res) {
     const previousError=result.draft?.summary_error&&assessmentDigest(result.draft.payload,result.draft.rubric_id,result.draft.question_revision)===result.digest?result.draft.summary_error:null;
     const draft=await persistDraft(client,id,req.user.id,result,previous,previousError);
     return {data:{draft,summaryOutdated:!!previous&&(previous.digest!==result.digest||summaryNeedsRelevanceRefresh(previous,result.relevance))}};
+  });
+}
+
+// Corrections are a separate authorised action, never client-supplied flags.
+export async function markFeedbackRelevant(req,res){
+  return transaction(req,res,false,async(client,id,result)=>{
+    const correction=req.body.relevanceDismissal;
+    const {draft,digest}=result;
+    if(!draft||correction?.digest!==digest||
+      assessmentDigest(draft.payload,draft.rubric_id,draft.question_revision)!==digest)
+      return {status:409,error:"Save the current assessment and refresh before reviewing feedback."};
+    const corrected=dismissContextualConcern(result.relevance,correction.sourceId,correction.reason,req.user.id);
+    if(!corrected)return {status:409,error:"Only an active AI-only concern can be marked relevant. Revise the observation for a rule match."};
+    const dismissal=corrected.dismissals.at(-1);
+    result.relevance=feedbackRelevance(result.payload,digest,corrected);
+    const previous=draft.ai_summary?{...draft.ai_summary,relevanceReviewChanged:true}:null;
+    const saved=await persistDraft(client,id,req.user.id,result,previous,draft.summary_error);
+    await client.query("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,$4,$5)",
+      [req.user.id,"interview.feedback_marked_relevant","interview",String(id),{digest,dismissal}]);
+    return {data:{draft:saved,summaryOutdated:!!previous,message:"Feedback marked relevant. Regenerate the summary to include it."}};
   });
 }
 

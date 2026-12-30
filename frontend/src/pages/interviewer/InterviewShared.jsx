@@ -1,4 +1,4 @@
-import React from "react";
+import React,{useState} from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, FileText, ShieldAlert } from "lucide-react";
 import { kindLabel, recommendationLabels, scoreText, maximum, sharedRubricLabel, summaryErrorMessage } from "./interviewData.js";
 
@@ -49,9 +49,12 @@ export function RubricOverview({interview}){
     <details className="int-disclosure"><summary>View rubric criteria ({interview.criteria.length})</summary><div className="int-table-scroll"><table className="int-table"><thead><tr><th>Criterion</th><th>Maximum marks</th></tr></thead><tbody>{interview.criteria.map(c=><tr key={c.id}><td>{c.name}</td><td>{c.maxPoints}</td></tr>)}</tbody></table></div></details>
   </section>;
 }
-export function FeedbackRelevancePanel({result,reason="",onReason,onRevise,onRefresh,busy=false,readOnly=false}){
+export function FeedbackRelevancePanel({result,reason="",onReason,onRevise,onRefresh,onMarkRelevant,busy=false,readOnly=false}){
+  const [correction,setCorrection]=useState(null);
+  const [correctionReason,setCorrectionReason]=useState("");
   if(!result)return <div className="int-soft int-section"><div className="int-between"><strong>Feedback relevance check</strong><Badge>{readOnly?"Not recorded":"Not checked"}</Badge></div><p className="int-muted">{readOnly?"This earlier assessment predates the relevance check.":"Save the current observations to refresh the check before submission."}</p>{onRefresh&&<button className="int-secondary int-fit" disabled={busy} onClick={onRefresh}>Save and check feedback</button>}</div>;
   const flags=result.flags||[];
+  const dismissals=result.dismissals||[];
   const hasFlags=flags.length>0;
   const checkStatus=result.contextualStatus||(readOnly?"legacy":"not_run");
   const aiStatus={
@@ -66,7 +69,7 @@ export function FeedbackRelevancePanel({result,reason="",onReason,onRevise,onRef
   return <section className="int-soft int-section int-relevance" aria-label="Feedback relevance check">
     <div className="int-between"><strong>Feedback relevance check</strong><Badge tone={hasFlags?"warning":checkStatus==="checked"?"good":"neutral"}>{ruleStatus}</Badge></div>
     <div className="int-wrap"><Badge tone="neutral">Rule-based check</Badge><Badge tone={aiStatus[1]}>{aiStatus[0]}</Badge></div>
-    <p className="int-muted">Potentially irrelevant feedback is flagged for human review and excluded from the AI summary. Interview marks remain as entered.</p>
+    <p className="int-muted">Active flags are excluded from the AI summary. Interview marks remain unchanged.</p>
     {!readOnly&&checkStatus==="not_run"&&<p className="int-muted">Generate the AI summary to check the context of your notes.</p>}
     {["partial","unavailable"].includes(checkStatus)&&<p className="int-muted">AI check incomplete. Review the original notes manually; existing flags still apply.</p>}
     {hasFlags&&<>
@@ -83,6 +86,11 @@ export function FeedbackRelevancePanel({result,reason="",onReason,onRevise,onRef
             {ai.length>0&&<p className="int-muted">{[...new Set(reasons)].join(" ")}</p>}
             {rule.length>0&&<p className="int-muted">{[...new Set(rule.map(m=>m.reason))].join(" ")}</p>}
           </>}
+          {!readOnly&&onMarkRelevant&&ai.length>0&&!rule.length&&!f.pendingSplit&&
+            (correction===f.sourceId?<div className="int-section">
+              <Field label="Why is this feedback job-relevant?"><textarea rows={2} disabled={busy} value={correctionReason} onChange={e=>setCorrectionReason(e.target.value)} placeholder="Explain how this relates to the vacancy."/></Field>
+              <div className="int-wrap"><button className="int-secondary" disabled={busy} onClick={()=>{setCorrection(null);setCorrectionReason("");}}>Cancel</button><button className="int-secondary" disabled={busy||!correctionReason.trim()} onClick={()=>onMarkRelevant(f.sourceId,correctionReason.trim())}>Confirm relevance</button></div>
+            </div>:<button className="int-secondary int-fit" disabled={busy} onClick={()=>{setCorrection(f.sourceId);setCorrectionReason("");}}>Mark as relevant</button>)}
         </article>;
       })}
       {readOnly?<div><strong>Recorded human review</strong><p className="int-pre">{result.review?.reason||"Review rationale not recorded."}</p>{result.review?.reviewedAt&&<p className="int-muted">Reviewed {new Date(result.review.reviewedAt).toLocaleString()}</p>}</div>:<>
@@ -91,6 +99,7 @@ export function FeedbackRelevancePanel({result,reason="",onReason,onRevise,onRef
         <p className="int-muted">Original notes and review rationale are retained for accountability.</p>
       </>}
     </>}
+    {dismissals.length>0&&<details className="int-disclosure"><summary>Marked relevant by interviewer ({dismissals.length})</summary>{dismissals.map(f=><div className="int-soft int-section" key={f.sourceId}><strong>{f.label}</strong><p className="int-pre">{f.originalNote}</p><Badge tone="good">Human reviewed</Badge><p className="int-pre">{f.reason}</p>{f.reviewedAt&&<p className="int-muted">Reviewed {new Date(f.reviewedAt).toLocaleString()}</p>}</div>)}</details>}
   </section>;
 }
 export function SummaryView({summary,unavailable=false,stale=false,generating=false,error=null}){
